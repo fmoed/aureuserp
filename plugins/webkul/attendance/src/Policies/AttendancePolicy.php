@@ -5,6 +5,9 @@ namespace Webkul\Attendance\Policies;
 use Illuminate\Auth\Access\HandlesAuthorization;
 use Illuminate\Database\Eloquent\Builder;
 use Webkul\Attendance\Models\Attendance;
+use Webkul\Attendance\Settings\AttendanceSettings;
+use Webkul\PluginManager\Package;
+use Webkul\RemoteAttendance\Filament\Widgets\RemoteCheckInWidget;
 use Webkul\Security\Enums\PermissionType;
 use Webkul\Security\Models\User;
 
@@ -29,17 +32,17 @@ class AttendancePolicy
     }
 
     /**
-     * @return list<int>
+     * Determine whether the user can view any models.
      */
-    private static function authorizedUserIds(User $user): array
+    public function viewAny(User $user): bool
     {
-        if ($user->resource_permission === PermissionType::INDIVIDUAL) {
-            return [$user->id];
+        if ($user->can('view_any_attendance_attendance')) {
+            return true;
         }
 
-        $ids = bouncer()->getAuthorizedUserIds() ?? [];
-
-        return $ids !== [] ? $ids : [$user->id];
+        return Package::isPluginInstalled('remote-attendance')
+            && class_exists(RemoteCheckInWidget::class)
+            && RemoteCheckInWidget::isUserEligible($user);
     }
 
     /**
@@ -56,7 +59,16 @@ class AttendancePolicy
             return true;
         }
 
-        $authorizedUserIds = self::authorizedUserIds($user);
+        $authorizedUserIds = bouncer()->getAuthorizedUserIds() ?? [];
+
+        if ($authorizedUserIds === []) {
+            if ($user->resource_permission !== PermissionType::GROUP) {
+                return false;
+            }
+
+            // A group user without teams still owns the rows they created.
+            $authorizedUserIds = [$user->id];
+        }
 
         $ownerIds = array_values(array_filter([
             $attendance->creator_id,
@@ -88,7 +100,15 @@ class AttendancePolicy
             return $query;
         }
 
-        $authorizedUserIds = self::authorizedUserIds($user);
+        $authorizedUserIds = bouncer()->getAuthorizedUserIds() ?? [];
+
+        if ($authorizedUserIds === []) {
+            if ($user->resource_permission !== PermissionType::GROUP) {
+                return $query->whereIn($query->getModel()->getQualifiedKeyName(), []);
+            }
+
+            $authorizedUserIds = [$user->id];
+        }
 
         return $query->where(function (Builder $inner) use ($authorizedUserIds, $user): void {
             $inner->whereIn('creator_id', $authorizedUserIds)
@@ -97,6 +117,7 @@ class AttendancePolicy
                         ->orWhereIn('attendance_manager_id', $authorizedUserIds);
                 });
 
+            // hasScopeAccess() treats an ownerless row as visible to GROUP.
             if ($user->resource_permission === PermissionType::GROUP) {
                 $inner->orWhere(fn (Builder $ownerless) => $ownerless
                     ->whereNull('creator_id')
@@ -110,7 +131,8 @@ class AttendancePolicy
     /**
      * Employee-side mirror of scopeQuery(): INDIVIDUAL and GROUP only see
      * employees whose user account, attendance manager, or creator is
-     * inside their authorized user set.
+     * inside their authorized user set. Used by every employee picker and
+     * register query so a scoped user never sees the whole company roster.
      */
     public static function scopeEmployeeQuery(Builder $query, ?User $user = null): Builder
     {
@@ -120,7 +142,15 @@ class AttendancePolicy
             return $query;
         }
 
-        $authorizedUserIds = self::authorizedUserIds($user);
+        $authorizedUserIds = bouncer()->getAuthorizedUserIds() ?? [];
+
+        if ($authorizedUserIds === []) {
+            if ($user->resource_permission !== PermissionType::GROUP) {
+                return $query->whereIn($query->getModel()->getQualifiedKeyName(), []);
+            }
+
+            $authorizedUserIds = [$user->id];
+        }
 
         return $query->where(function (Builder $inner) use ($authorizedUserIds, $user): void {
             $inner->whereIn('user_id', $authorizedUserIds)
@@ -134,14 +164,6 @@ class AttendancePolicy
                     ->whereNull('creator_id'));
             }
         });
-    }
-
-    /**
-     * Determine whether the user can view any models.
-     */
-    public function viewAny(User $user): bool
-    {
-        return $user->can('view_any_attendance_attendance');
     }
 
     /**
@@ -193,12 +215,15 @@ class AttendancePolicy
             return false;
         }
 
+        if ($attendance->work_date !== null && AttendanceSettings::isLockedDate($attendance->work_date)) {
+            return false;
+        }
+
         if ($attendance->check_out === null) {
             return true;
         }
 
-        return $attendance->source === 'manual'
-            && $attendance->work_date?->gte(now()->subDay()->startOfDay());
+        return $attendance->source === 'manual';
     }
 
     /**
@@ -223,6 +248,10 @@ class AttendancePolicy
         }
 
         if (! $this->hasScopeAccess($user, $attendance)) {
+            return false;
+        }
+
+        if ($attendance->work_date !== null && AttendanceSettings::isLockedDate($attendance->work_date)) {
             return false;
         }
 
