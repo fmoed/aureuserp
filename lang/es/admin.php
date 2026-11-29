@@ -22,6 +22,7 @@ return [
         'help'          => 'Ayuda',
         'point-of-sale' => 'Punto de venta',
         'assets'        => 'Activos',
+        'attendance'    => 'Asistencias',
         'barcode'       => 'Código de barras',
     ],
 

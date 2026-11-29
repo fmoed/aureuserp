@@ -22,6 +22,7 @@ return [
         'help'          => 'المساعدة',
         'point-of-sale' => 'نقطة البيع',
         'assets'        => 'الأصول والعُهد',
+        'attendance'    => 'الحضور',
         'barcode'       => 'الباركود',
     ],
 

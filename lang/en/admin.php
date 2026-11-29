@@ -22,6 +22,7 @@ return [
         'help'          => 'Help',
         'point-of-sale' => 'Point of Sale',
         'assets'        => 'Assets',
+        'attendance'    => 'Attendance',
         'barcode'       => 'Barcode',
     ],
 

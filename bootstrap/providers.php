@@ -8,7 +8,9 @@ use Webkul\Account\AccountServiceProvider;
 use Webkul\Accounting\AccountingServiceProvider;
 use Webkul\Analytic\AnalyticServiceProvider;
 use Webkul\Asset\AssetServiceProvider;
+use Webkul\Attendance\AttendanceServiceProvider;
 use Webkul\Barcode\BarcodeServiceProvider;
+use Webkul\BiometricAttendance\BiometricAttendanceServiceProvider;
 use Webkul\Blog\BlogServiceProvider;
 use Webkul\Chatter\ChatterServiceProvider;
 use Webkul\Contact\ContactServiceProvider;
@@ -44,7 +46,9 @@ return [
     AccountingServiceProvider::class,
     AccountServiceProvider::class,
     AnalyticServiceProvider::class,
+    AttendanceServiceProvider::class,
     BarcodeServiceProvider::class,
+    BiometricAttendanceServiceProvider::class,
     BlogServiceProvider::class,
     ChatterServiceProvider::class,
     AssetServiceProvider::class,
