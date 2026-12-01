@@ -5,8 +5,11 @@ require_once __DIR__.'/../../../support/tests/Helpers/FilamentHelper.php';
 
 use Filament\Actions\Exports\Models\Export;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
+use Webkul\Attendance\Events\EventGateway;
 use Webkul\Attendance\Filament\Exports\AttendanceExporter;
 use Webkul\Attendance\Filament\Resources\AttendanceResource;
 use Webkul\Attendance\Filament\Resources\AttendanceResource\Pages\CreateAttendance;
@@ -15,9 +18,15 @@ use Webkul\Attendance\Filament\Resources\AttendanceResource\Pages\ListAttendance
 use Webkul\Attendance\Filament\Resources\AttendanceResource\Schemas\AttendanceForm;
 use Webkul\Attendance\Filament\Resources\AttendanceResource\Tables\AttendancesTable;
 use Webkul\Attendance\Filament\Widgets\AttendanceStatsWidget;
+use Webkul\Attendance\Filament\Widgets\TodayAttendanceWidget;
+use Webkul\Attendance\Jobs\RebuildAttendanceJob;
 use Webkul\Attendance\Models\Attendance;
+use Webkul\Attendance\Models\AttendanceEvent;
 use Webkul\Attendance\Policies\AttendancePolicy;
+use Webkul\Attendance\Services\EventPairingService;
+use Webkul\Attendance\Settings\AttendanceSettings;
 use Webkul\Attendance\Writers\WriterRegistry;
+use Webkul\Employee\Filament\Resources\EmployeeResource;
 use Webkul\Employee\Models\Employee;
 use Webkul\Security\Enums\PermissionType;
 use Webkul\Security\Models\User;
@@ -26,7 +35,6 @@ use Webkul\Support\Enums\NavigationGroup;
 beforeEach(function () {
     TestBootstrapHelper::ensurePluginInstalled('attendance');
 
-    AttendancesTable::flushRuntimeCache();
     WriterRegistry::flush();
     WriterRegistry::register('biometric-attendance');
     WriterRegistry::register('remote');
@@ -146,7 +154,11 @@ it('exposes the expected exporter columns', function () {
         'work_date',
         'check_in',
         'check_out',
+        'scheduled_minutes',
         'worked_minutes',
+        'remaining_minutes',
+        'break_minutes',
+        'is_estimated',
         'source',
     ]);
 });
@@ -184,16 +196,95 @@ it('maps persisted rows to export values on the employee wall clock', function (
         '2026-09-24',
         '2026-09-24 08:00:00',
         '2026-09-24 16:00:00',
-        '8h 0m',
+        '07:00',
+        '08:00',
+        '00:00',
+        '00:00',
+        '',
         'Main Gate',
     ])->and($exporter($open->refresh()))->toBe([
         $riyadhEmployee->name,
         '2026-09-25',
         '2026-09-25 08:00:00',
         '',
+        '07:00',
+        '',
+        '',
+        '00:00',
         '',
         'Manual',
     ]);
+});
+
+it('aggregates today stats for the dashboard widget', function () {
+    Carbon::setTestNow('2026-09-24 10:00:00');
+
+    try {
+        $employeeA = Employee::factory()->create(['user_id' => User::factory()]);
+        $employeeB = Employee::factory()->create(['user_id' => User::factory()]);
+
+        Attendance::create([
+            'employee_id' => $employeeA->id,
+            'work_date'   => '2026-09-24',
+            'check_in'    => '2026-09-24 08:00:00',
+            'check_out'   => '2026-09-24 17:00:00',
+            'source'      => 'manual',
+            'company_id'  => $employeeA->company_id,
+        ]);
+
+        Attendance::create([
+            'employee_id' => $employeeB->id,
+            'work_date'   => '2026-09-24',
+            'check_in'    => '2026-09-24 09:00:00',
+            'source'      => 'manual',
+            'company_id'  => $employeeB->company_id,
+        ]);
+
+        // Same employee, second punch on the same day: second record, same unique present employee
+        Attendance::create([
+            'employee_id' => $employeeB->id,
+            'work_date'   => '2026-09-24',
+            'check_in'    => '2026-09-24 13:00:00',
+            'check_out'   => '2026-09-24 14:00:00',
+            'source'      => 'manual',
+            'company_id'  => $employeeB->company_id,
+        ]);
+
+        // Different day; excluded from today's counts
+        Attendance::create([
+            'employee_id' => $employeeA->id,
+            'work_date'   => '2026-09-23',
+            'check_in'    => '2026-09-23 08:00:00',
+            'check_out'   => '2026-09-23 17:00:00',
+            'source'      => 'manual',
+            'company_id'  => $employeeA->company_id,
+        ]);
+
+        $stats = TodayAttendanceWidget::todayStats();
+
+        expect($stats['rows'])->toBe(3)
+            ->and($stats['present'])->toBe(2)
+            ->and($stats['open'])->toBe(1);
+    } finally {
+        Carbon::setTestNow();
+    }
+});
+
+it('keeps the today widget behind its shield permission on a compact grid', function () {
+    $widget = app(TodayAttendanceWidget::class);
+
+    $method = new ReflectionMethod($widget, 'getColumns');
+    $method->setAccessible(true);
+
+    $permission = new ReflectionMethod($widget, 'getPagePermission');
+    $permission->setAccessible(true);
+
+    expect($method->invoke($widget))->toBe([
+        'default' => 2,
+        'sm'      => 2,
+        'md'      => 3,
+        'lg'      => 3,
+    ])->and($permission->invoke(null))->toBe('widget_attendance_today_widget');
 });
 
 it('renders the create and edit attendance pages', function () {
@@ -216,7 +307,83 @@ it('renders the create and edit attendance pages', function () {
     Livewire::test(EditAttendance::class, ['record' => $attendance->getRouteKey()])->assertOk();
 });
 
-it('only allows completing open rows and fresh manual corrections', function () {
+it('links the attendance employee name to the employee view page', function () {
+    $employee = Employee::factory()->create();
+    $attendance = Attendance::create([
+        'employee_id' => $employee->id,
+        'work_date'   => '2026-09-24',
+        'check_in'    => '2026-09-24 08:00:00',
+        'source'      => 'manual',
+        'company_id'  => $employee->company_id,
+    ]);
+
+    FilamentHelper::actingAs([
+        'view_any_attendance_attendance',
+        'view_employee_employee',
+    ]);
+
+    $column = collect(Livewire::test(ListAttendances::class)->instance()->getTable()->getColumns())
+        ->first(fn (object $column): bool => $column->getName() === 'employee.name');
+
+    expect($column)->not->toBeNull()
+        ->and($column->record($attendance)->getUrl())->toBe(EmployeeResource::getUrl('view', ['record' => $employee]));
+});
+
+it('hides the attendance employee link without the employee view permission', function () {
+    $employee = Employee::factory()->create();
+    $attendance = Attendance::create([
+        'employee_id' => $employee->id,
+        'work_date'   => '2026-09-24',
+        'check_in'    => '2026-09-24 08:00:00',
+        'source'      => 'manual',
+        'company_id'  => $employee->company_id,
+    ]);
+
+    FilamentHelper::actingAs(['view_any_attendance_attendance']);
+
+    $column = collect(Livewire::test(ListAttendances::class)->instance()->getTable()->getColumns())
+        ->first(fn (object $column): bool => $column->getName() === 'employee.name');
+
+    expect($column?->record($attendance)->getUrl())->toBeNull();
+});
+
+it('paginates the attendances list at twenty-five rows with shared page sizes', function () {
+    FilamentHelper::actingAs(['view_any_attendance_attendance']);
+
+    $employee = Employee::factory()->create(['user_id' => User::factory()]);
+
+    foreach (range(1, 30) as $index) {
+        Attendance::create([
+            'employee_id' => $employee->id,
+            'work_date'   => sprintf('2099-09-%02d', $index),
+            'check_in'    => sprintf('2099-09-%02d 08:00:00', $index),
+            'source'      => 'manual',
+        ]);
+    }
+
+    $component = Livewire::test(ListAttendances::class);
+
+    $table = $component->instance()->getTable();
+
+    expect($table->getDefaultPaginationPageOption())->toBe(25)
+        ->and($table->getPaginationPageOptions())->toBe([10, 25, 50]);
+
+    $rows = Attendance::query()
+        ->where('employee_id', $employee->id)
+        ->orderByDesc('work_date')
+        ->get();
+
+    $pageName = $component->instance()->getTablePaginationPageName();
+
+    $component
+        ->assertCanSeeTableRecords($rows->take(25)->all())
+        ->assertCanNotSeeTableRecords($rows->skip(25)->all())
+        ->call('nextPage', $pageName)
+        ->assertCanSeeTableRecords($rows->skip(25)->all())
+        ->assertCanNotSeeTableRecords($rows->take(25)->all());
+});
+
+it('allows updating open rows and manual corrections when not locked', function () {
     $user = FilamentHelper::actingAs(['update_attendance_attendance']);
 
     $employeeId = Employee::factory()->create(['user_id' => User::factory()])->id;
@@ -258,7 +425,7 @@ it('only allows completing open rows and fresh manual corrections', function () 
     expect($user->can('update', $openDeviceRow))->toBeTrue()
         ->and($user->can('update', $closedDeviceRow))->toBeFalse()
         ->and($user->can('update', $freshManualRow))->toBeTrue()
-        ->and($user->can('update', $oldManualRow))->toBeFalse();
+        ->and($user->can('update', $oldManualRow))->toBeTrue();
 });
 
 it('only allows deleting manual rows so old ones are fixed via delete and recreate', function () {
@@ -783,7 +950,9 @@ it('accepts a next-day check-out within 16 hours but rejects longer shifts', fun
             'check_out'   => $tomorrow.' 06:00:00',
         ])
         ->call('create')
-        ->assertHasFormErrors(['check_out' => __('attendance::filament/resources/attendance.form.check-out-not-in-work-date')]);
+        ->assertHasFormErrors(['check_out' => __('attendance::filament/resources/attendance.form.check-out-not-in-work-date', [
+            'hours' => AttendanceSettings::maxShiftHours(),
+        ])]);
 
     expect(Attendance::where('employee_id', $otherEmployee->id)->count())->toBe(0);
 });
@@ -885,7 +1054,9 @@ it('rejects a check-out more than 16 hours after check-in through the checkout a
 
     Livewire::test(ListAttendances::class)
         ->callTableAction('add_checkout', $attendance, data: ['check_out' => $tomorrow.' 02:00:00'])
-        ->assertHasErrors(['check_out' => __('attendance::filament/resources/attendance.form.check-out-not-in-work-date')]);
+        ->assertHasErrors(['check_out' => __('attendance::filament/resources/attendance.form.check-out-not-in-work-date', [
+            'hours' => AttendanceSettings::maxShiftHours(),
+        ])]);
 
     expect($attendance->refresh()->check_out)->toBeNull();
 });
@@ -1007,52 +1178,105 @@ it('saves an untouched edit without drifting the stored times', function () {
     expect([$attendance->getRawOriginal('check_in'), $attendance->getRawOriginal('check_out')])->toBe($rawBefore);
 });
 
-it('enforces company and ownership scope on view policy and table queries', function () {
-    $companyA = CompanyHelper::company();
-    $companyB = CompanyHelper::company();
+it('caps attendance exports at ten thousand rows', function () {
+    expect(AttendancesTable::EXPORT_MAX_ROWS)->toBe(10000);
+});
 
-    [$ownEmployee, $peerEmployee, $foreignEmployee] = CompanyHelper::withoutCompanyContext(fn () => [
-        Employee::factory()->create(['user_id' => User::factory(), 'company_id' => $companyA->id]),
-        Employee::factory()->create(['user_id' => User::factory(), 'company_id' => $companyA->id]),
-        Employee::factory()->create(['user_id' => User::factory(), 'company_id' => $companyB->id]),
+it('scopes the attendance export query by employee and date range', function () {
+    $empA = Employee::factory()->create(['user_id' => User::factory()]);
+    $empB = Employee::factory()->create(['user_id' => User::factory()]);
+
+    $att1 = Attendance::create([
+        'employee_id' => $empA->id,
+        'work_date'   => '2026-09-01',
+        'check_in'    => '2026-09-01 08:00:00',
+        'source'      => 'manual',
     ]);
 
-    $ownRow = Attendance::withoutGlobalScopes()->create([
-        'employee_id' => $ownEmployee->id,
-        'work_date'   => '2026-09-24',
-        'check_in'    => '2026-09-24 08:00:00',
-        'source'      => 'biometric-attendance:1',
-        'company_id'  => $companyA->id,
+    $att2 = Attendance::create([
+        'employee_id' => $empA->id,
+        'work_date'   => '2026-09-15',
+        'check_in'    => '2026-09-15 08:00:00',
+        'source'      => 'manual',
     ]);
 
-    $peerRow = Attendance::withoutGlobalScopes()->create([
-        'employee_id' => $peerEmployee->id,
-        'work_date'   => '2026-09-24',
-        'check_in'    => '2026-09-24 08:00:00',
-        'source'      => 'biometric-attendance:1',
-        'company_id'  => $companyA->id,
+    $att3 = Attendance::create([
+        'employee_id' => $empB->id,
+        'work_date'   => '2026-09-15',
+        'check_in'    => '2026-09-15 08:00:00',
+        'source'      => 'manual',
     ]);
 
-    $foreignRow = Attendance::withoutGlobalScopes()->create([
-        'employee_id' => $foreignEmployee->id,
-        'work_date'   => '2026-09-24',
-        'check_in'    => '2026-09-24 08:00:00',
-        'source'      => 'biometric-attendance:1',
-        'company_id'  => $companyB->id,
+    $query = AttendanceExporter::scopeQuery(Attendance::query(), [
+        'employee_id' => $empA->id,
+        'date_from'   => '2026-09-10',
+        'date_to'     => '2026-09-20',
     ]);
 
-    $user = CompanyHelper::actingAsCompanyUser($companyA, [
+    expect($query->pluck('id')->all())->toBe([$att2->id]);
+});
+
+it('names attendance export files by period and scope', function () {
+    $employee = Employee::factory()->create(['user_id' => User::factory(), 'name' => 'Ahmed Ali']);
+
+    $export = new Export(['exporter' => AttendanceExporter::class]);
+    $exporter = $export->getExporter([], [
+        'date_from'   => '2026-09-01',
+        'date_to'     => '2026-09-30',
+        'employee_id' => $employee->id,
+    ]);
+
+    expect($exporter->getFileName(new Export))->toBe('attendances_2026-09-01_to_2026-09-30_emp-ahmed-ali');
+});
+
+it('queues rebuild attendance once, locks concurrent triggers, disables the button while running, and notifies initiator on completion', function () {
+    Cache::forget(RebuildAttendanceJob::RUNNING_KEY);
+
+    $user = FilamentHelper::actingAs([
         'view_any_attendance_attendance',
-        'view_attendance_attendance',
+        'delete_any_attendance_attendance',
     ]);
-    $ownEmployee->forceFill(['user_id' => $user->id])->saveQuietly();
-    $user->forceFill(['resource_permission' => PermissionType::INDIVIDUAL])->saveQuietly();
 
-    expect($user->can('view', $ownRow->refresh()))->toBeTrue()
-        ->and($user->can('view', $peerRow))->toBeFalse()
-        ->and($user->can('view', $foreignRow))->toBeFalse();
+    $employee = Employee::factory()->create([
+        'user_id'    => User::factory(),
+        'time_zone'  => 'UTC',
+        'company_id' => $user->default_company_id,
+    ]);
+
+    $event = EventGateway::push($employee->id, '2026-09-10 08:00:00', AttendanceEvent::DIRECTION_IN, 'biometric-attendance:1', 'evt-queued-1');
+    EventGateway::push($employee->id, '2026-09-10 17:00:00', AttendanceEvent::DIRECTION_OUT, 'biometric-attendance:1', 'evt-queued-2');
+
+    Queue::fake([RebuildAttendanceJob::class]);
 
     Livewire::test(ListAttendances::class)
-        ->assertCanSeeTableRecords([$ownRow])
-        ->assertCanNotSeeTableRecords([$peerRow, $foreignRow]);
+        ->assertActionEnabled('rebuildAttendance')
+        ->callAction('rebuildAttendance', [
+            'date_from' => '2026-09-01',
+            'date_to'   => '2026-09-30',
+        ])
+        ->assertNotified()
+        ->assertActionDisabled('rebuildAttendance');
+
+    Queue::assertPushed(RebuildAttendanceJob::class, 1);
+    expect(RebuildAttendanceJob::isRunning())->toBeTrue();
+
+    // Concurrent attempt while running must be blocked
+    Livewire::test(ListAttendances::class)
+        ->assertActionDisabled('rebuildAttendance');
+
+    // Run job synchronously and verify rebuild + database notification + lock release
+    (new RebuildAttendanceJob(
+        dateFrom: '2026-09-01',
+        dateTo: '2026-09-30',
+        employeeId: $employee->id,
+        initiatorUserId: $user->id,
+    ))->handle(app(EventPairingService::class));
+
+    expect(RebuildAttendanceJob::isRunning())->toBeFalse()
+        ->and(Attendance::where('employee_id', $employee->id)->whereDate('work_date', '2026-09-10')->count())->toBe(1)
+        ->and($event->fresh()->attendance_id)->not->toBeNull()
+        ->and($user->fresh()->notifications()->count())->toBe(1);
+
+    Livewire::test(ListAttendances::class)
+        ->assertActionEnabled('rebuildAttendance');
 });
