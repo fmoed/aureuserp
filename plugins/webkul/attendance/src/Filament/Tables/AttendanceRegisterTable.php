@@ -303,12 +303,24 @@ class AttendanceRegisterTable
 
             $columns[] = TextColumn::make('totals.leave_type.'.$typeId)
                 ->label($leaveType['name'])
-                ->state(function (Employee $record) use ($grid, $typeId): string {
-                    $entry = $grid[$record->getKey()]['totals']['leave_by_type'][$typeId] ?? null;
-                    $taken = self::formatCount($entry['taken'] ?? 0);
-                    $remaining = self::formatCount($entry['remaining'] ?? 0);
+                ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['taken'] ?? 0))
+                ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
+                ->description(function (Employee $record) use ($grid, $typeId): ?string {
+                    $remaining = $grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['remaining'] ?? null;
 
-                    return "\u{200E}{$taken} / {$remaining}";
+                    return $remaining !== null
+                        ? __('attendance::filament/pages/overview.table.columns.leave-remaining-short', ['count' => self::formatCount($remaining)])
+                        : null;
+                })
+                ->tooltip(function (Employee $record) use ($grid, $typeId): ?string {
+                    $entry = $grid[$record->getKey()]['totals']['leave_by_type'][$typeId] ?? null;
+
+                    if ($entry === null || ($entry['allocated'] ?? null) === null) {
+                        return null;
+                    }
+
+                    return __('attendance::filament/pages/overview.table.columns.leave-allocated').': '.self::formatCount($entry['allocated'])
+                        .' · '.__('attendance::filament/pages/overview.table.columns.remaining-leave').': '.self::formatCount($entry['remaining'] ?? 0);
                 })
                 ->size(TextSize::Small)
                 ->alignCenter()

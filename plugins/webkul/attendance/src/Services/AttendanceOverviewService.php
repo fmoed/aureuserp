@@ -1019,9 +1019,12 @@ class AttendanceOverviewService
         $leaveByType = [];
 
         foreach (array_unique([...array_keys($leaveTakenByType), ...array_keys($leaveBalance['leave_balances'])]) as $typeId) {
+            $balance = $leaveBalance['leave_balances'][$typeId] ?? null;
+
             $leaveByType[$typeId] = [
                 'taken'     => $weight((float) ($leaveTakenByType[$typeId] ?? 0.0)),
-                'remaining' => $leaveBalance['leave_balances'][$typeId]['remaining'] ?? 0,
+                'allocated' => $balance !== null ? $balance['allocated'] : null,
+                'remaining' => $balance !== null ? $balance['remaining'] : null,
             ];
         }
 

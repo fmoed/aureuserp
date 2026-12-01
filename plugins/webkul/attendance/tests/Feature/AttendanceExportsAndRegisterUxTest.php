@@ -408,7 +408,7 @@ it('places overview exports in toolbar, syncs filters/search/columns, and report
     }
 });
 
-it('displays taken / remaining per leave type column in monthly and yearly summary', function () {
+it('displays taken days and remaining description only for allocated leave types in monthly and yearly summary', function () {
     Carbon::setTestNow('2026-09-15 12:00:00');
 
     try {
@@ -475,8 +475,20 @@ it('displays taken / remaining per leave type column in monthly and yearly summa
             ->call('showRegisterView', 'totals')
             ->assertSee('Annual Leave')
             ->assertSee('Sick Leave')
-            ->assertSee('2 / 13')
-            ->assertSee('1 / 0');
+            ->assertSee('13 left')
+            ->assertDontSee('0 left');
+
+        $annualCol = collect($component->instance()->getTable()->getColumns())
+            ->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id);
+        $sickCol = collect($component->instance()->getTable()->getColumns())
+            ->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$sickType->id);
+
+        expect($annualCol->record($employee)->getState())->toBe(2.0)
+            ->and($annualCol->record($employee)->getDescriptionBelow())->toBe('13 left')
+            ->and($annualCol->record($employee)->getTooltip())->toContain('Allocated: 15', 'Remaining leave: 13')
+            ->and($sickCol->record($employee)->getState())->toBe(1.0)
+            ->and($sickCol->record($employee)->getDescriptionBelow())->toBeNull()
+            ->and($sickCol->record($employee)->getTooltip())->toBeNull();
 
         $component->fillForm([
             'view_mode' => 'year',
@@ -485,8 +497,8 @@ it('displays taken / remaining per leave type column in monthly and yearly summa
             ->call('applyFilters')
             ->assertSee('Annual Leave')
             ->assertSee('Sick Leave')
-            ->assertSee('2 / 13')
-            ->assertSee('1 / 0');
+            ->assertSee('13 left')
+            ->assertDontSee('0 left');
     } finally {
         Carbon::setTestNow();
     }
