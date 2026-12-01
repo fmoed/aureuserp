@@ -3,6 +3,7 @@
 namespace Webkul\Attendance\Services;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
@@ -500,8 +501,8 @@ class AttendanceOverviewService
         $fromStr = $from->toDateString();
         $toStr = $to->toDateString();
 
-        if (method_exists($employees, 'loadMissing')) {
-            $employees->loadMissing('calendar');
+        if ($employees->isNotEmpty()) {
+            EloquentCollection::make($employees->all())->loadMissing('calendar.attendance');
         }
 
         $rows = $this->rowsByEmployeeDay($employees, $fromStr, $toStr);
@@ -564,8 +565,8 @@ class AttendanceOverviewService
      */
     public function register(Collection $employees, Carbon $from, Carbon $to): Collection
     {
-        if (method_exists($employees, 'loadMissing')) {
-            $employees->loadMissing('calendar');
+        if ($employees->isNotEmpty()) {
+            EloquentCollection::make($employees->all())->loadMissing('calendar.attendance');
         }
 
         $fromStr = $from->toDateString();
@@ -640,144 +641,48 @@ class AttendanceOverviewService
     }
 
     /**
-     * Yearly register: one row per employee, one cell per elapsed month of
-     * the year (January through the current month for the running year —
-     * future months are omitted, never blank). Each month cell carries its
-     * present/absent/leave breakdown; `totals` carry the summed year.
-     *
-     * The year is classified in one `daily()` pass (four batched queries)
-     * and grouped by month in memory — not re-summarized month by month.
+     * Yearly register: one row per employee with the full year's summarized
+     * totals (same shape as `register()` without per-day cells).
      *
      * @param  Collection<int, Employee>  $employees
-     * @return Collection<int, array{employee_id: int, name: string, calendar: ?string, cells: array<string, array{present: int, absent: int, on_leave: int}>, totals: array{employee_id: int, name: string, workdays: int, present: int, absent: int, on_leave: int, holidays: int, pending: int, minutes: int, absence_rate: float}}>
+     * @return Collection<int, array{employee_id: int, name: string, calendar: ?string, calendar_id: ?int, cells: array<string, string>, totals: array{employee_id: int, name: string, workdays: int, present: int, absent: int, on_leave: int, holidays: int, pending: int, minutes: int, absence_rate: float}}>
      */
     public function registerYearly(Collection $employees, int $year): Collection
     {
-        if (method_exists($employees, 'loadMissing')) {
-            $employees->loadMissing('calendar');
+        if ($employees->isNotEmpty()) {
+            EloquentCollection::make($employees->all())->loadMissing('calendar.attendance');
         }
 
         $today = Carbon::today();
-        $lastMonth = $year === $today->year ? $today->month : 12;
-
         $january = sprintf('%04d-01-01', $year);
         $december = sprintf('%04d-12-31', $year);
+        $rangeEnd = $year === $today->year
+            ? $today->copy()->startOfDay()
+            : Carbon::create($year, 12, 31)->endOfDay();
 
         $employeesWithRows = Attendance::query()
-            ->whereIn('employee_id', $employees->map(fn (Employee $employee): int => $employee->getKey())->all())
-            ->whereYear('work_date', $year)
+            ->whereIn('employee_id', $this->employeeIds($employees))
+            ->whereBetween('work_date', [$january, $december])
             ->distinct()
             ->pluck('employee_id')
             ->flip();
 
-        $scoped = $employees->filter(fn (Employee $employee): bool => $this->workdays($employee, $january, $december) !== []
-            || $employeesWithRows->has($employee->getKey()));
-
-        $monthStarts = [];
-
-        for ($month = 1; $month <= $lastMonth; $month++) {
-            $monthStarts[] = sprintf('%04d-%02d-01', $year, $month);
-        }
-
-        $cellsByEmployee = [];
-        $totalsByEmployee = [];
-
-        foreach ($scoped as $employee) {
-            $cellsByEmployee[$employee->getKey()] = array_fill_keys($monthStarts, [
-                'present'           => 0,
-                'absent'            => 0,
-                'on_leave'          => 0,
-                'minutes'           => 0,
-                'scheduled_minutes' => 0,
-                'overtime_minutes'  => 0,
-            ]);
-
-            $totalsByEmployee[$employee->getKey()] = [
-                'employee_id'           => $employee->getKey(),
-                'name'                  => $employee->name,
-                'workdays'              => 0,
-                'present'               => 0,
-                'absent'                => 0,
-                'on_leave'              => 0,
-                'holidays'              => 0,
-                'pending'               => 0,
-                'minutes'               => 0,
-                'scheduled_minutes'     => 0,
-                'regular_minutes'       => 0,
-                'overtime_minutes'      => 0,
-                'shortfall_minutes'     => 0,
-                'break_minutes'         => 0,
-                'late_minutes'          => 0,
-                'late_count'            => 0,
-                'early_leave_minutes'   => 0,
-                'early_leave_count'     => 0,
-                'variance_minutes'      => 0,
-                'missing_checkouts'     => 0,
-                'weekend_worked_days'   => 0,
-                'absence_rate'          => 0.0,
-                'hours_compliance_rate' => 0.0,
-            ];
-        }
-
-        if ($scoped->isNotEmpty()) {
-            $rangeEnd = $year === $today->year
-                ? $today->copy()->startOfDay()
-                : Carbon::create($year, 12, 31)->endOfDay();
-
-            $grouped = $this->daily($scoped, Carbon::create($year, 1, 1), $rangeEnd)
-                ->groupBy('employee_id');
-
-            foreach ($scoped as $employee) {
-                $monthly = $grouped->get($employee->getKey(), collect())
-                    ->groupBy(fn (array $entry): string => substr($entry['date'], 0, 7).'-01');
-
-                foreach ($monthly as $monthStart => $monthEntries) {
-                    $row = $this->summarize($employee, $monthEntries);
-
-                    $cellsByEmployee[$employee->getKey()][$monthStart] = [
-                        'present'           => $row['present'],
-                        'absent'            => $row['absent'],
-                        'on_leave'          => $row['on_leave'],
-                        'minutes'           => $row['minutes'],
-                        'scheduled_minutes' => $row['scheduled_minutes'],
-                        'overtime_minutes'  => $row['overtime_minutes'],
-                    ];
-
-                    foreach ([
-                        'workdays',
-                        'present',
-                        'absent',
-                        'on_leave',
-                        'holidays',
-                        'pending',
-                        'minutes',
-                        'scheduled_minutes',
-                        'regular_minutes',
-                        'overtime_minutes',
-                        'shortfall_minutes',
-                        'break_minutes',
-                        'late_minutes',
-                        'late_count',
-                        'early_leave_minutes',
-                        'early_leave_count',
-                        'variance_minutes',
-                        'missing_checkouts',
-                        'weekend_worked_days',
-                    ] as $field) {
-                        $totalsByEmployee[$employee->getKey()][$field] += $row[$field];
-                    }
-                }
-            }
-        }
+        $grouped = $employees->isEmpty()
+            ? collect()
+            : $this->daily($employees, Carbon::create($year, 1, 1), $rangeEnd)->groupBy('employee_id');
 
         $rows = collect();
 
-        foreach ($scoped as $employee) {
-            $totals = $totalsByEmployee[$employee->getKey()];
-            $totals['absence_rate'] = $totals['workdays'] === 0 ? 0.0 : round($totals['absent'] / $totals['workdays'] * 100, 1);
-            $totals['hours_compliance_rate'] = $totals['scheduled_minutes'] === 0
-                ? 0.0
-                : min(100.0, round($totals['regular_minutes'] / $totals['scheduled_minutes'] * 100, 1));
+        foreach ($employees as $employee) {
+            $employeeEntries = $grouped->get($employee->getKey(), collect());
+
+            if (
+                $employeeEntries->isEmpty()
+                && ! $employeesWithRows->has($employee->getKey())
+                && $this->workdays($employee, $january, $december) === []
+            ) {
+                continue;
+            }
 
             $calendar = $this->calendarFor($employee);
 
@@ -786,8 +691,8 @@ class AttendanceOverviewService
                 'name'        => $employee->name,
                 'calendar'    => $calendar?->name,
                 'calendar_id' => $calendar?->id,
-                'cells'       => $cellsByEmployee[$employee->getKey()],
-                'totals'      => $totals,
+                'cells'       => [],
+                'totals'      => $this->summarize($employee, $employeeEntries, $rangeEnd),
             ]);
         }
 
@@ -823,8 +728,8 @@ class AttendanceOverviewService
      */
     public function countDaily(Collection $employees, Carbon $from, Carbon $to): int
     {
-        if (method_exists($employees, 'loadMissing')) {
-            $employees->loadMissing('calendar');
+        if ($employees->isNotEmpty()) {
+            EloquentCollection::make($employees->all())->loadMissing('calendar.attendance');
         }
 
         $fromStr = $from->toDateString();
@@ -852,8 +757,7 @@ class AttendanceOverviewService
     {
         return Attendance::query()
             ->whereIn('employee_id', $this->employeeIds($employees))
-            ->whereDate('work_date', '>=', $from)
-            ->whereDate('work_date', '<=', $to)
+            ->whereBetween('work_date', [$from, $to])
             ->select(['employee_id', 'work_date'])
             ->distinct()
             ->get()
@@ -1250,9 +1154,9 @@ class AttendanceOverviewService
 
     protected function calendarHasAttendance(Calendar $calendar): bool
     {
-        return $calendar->relationLoaded('attendance')
-            ? $calendar->attendance->isNotEmpty()
-            : $calendar->attendance()->exists();
+        $calendar->loadMissing('attendance');
+
+        return $calendar->attendance->isNotEmpty();
     }
 
     /**
@@ -1273,8 +1177,7 @@ class AttendanceOverviewService
     {
         return Attendance::query()
             ->whereIn('employee_id', $this->employeeIds($employees))
-            ->whereDate('work_date', '>=', $from)
-            ->whereDate('work_date', '<=', $to)
+            ->whereBetween('work_date', [$from, $to])
             ->get()
             ->groupBy(fn (Attendance $row): string => $row->employee_id.'|'.$row->work_date->format('Y-m-d'));
     }

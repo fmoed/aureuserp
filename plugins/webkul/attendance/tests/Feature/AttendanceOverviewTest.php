@@ -6,6 +6,7 @@ require_once __DIR__.'/../../../support/tests/Helpers/FilamentHelper.php';
 use BezhanSalleh\FilamentShield\Facades\FilamentShield;
 use Filament\Actions\Exports\Models\Export;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Webkul\Attendance\Filament\Clusters\Configurations;
@@ -1425,7 +1426,7 @@ it('formats day cell columns from the raw display status', function () {
     }
 });
 
-it('aggregates a year into monthly cells and a yearly summary', function () {
+it('summarizes a year into full per-employee summary totals using the same columns as monthly summary', function () {
     Carbon::setTestNow('2026-09-15 12:00:00');
 
     try {
@@ -1443,7 +1444,8 @@ it('aggregates a year into monthly cells and a yearly summary', function () {
             ->assertSet('displayTo', '2026-12-31')
             ->assertSet('dateFrom', '2026-01-01')
             ->assertSet('dateTo', '2026-09-15')
-            ->assertHasNoFormErrors();
+            ->assertHasNoFormErrors()
+            ->assertDontSee(',,,,,');
 
         $instance = $component->instance();
 
@@ -1453,12 +1455,24 @@ it('aggregates a year into monthly cells and a yearly summary', function () {
 
         $grid = collect($instance->getGrid())->keyBy('employee_id');
 
-        expect($grid[$empA->id]['cells'])->toHaveCount(9)
-            ->and($grid[$empA->id]['cells']['2026-09-01']['present'])->toBe(1)
+        expect($grid[$empA->id]['cells'])->toBe([])
             ->and($grid[$empA->id]['totals']['present'])->toBe(1)
             ->and($grid[$empA->id]['totals']['on_leave'])->toBe(1.5)
             ->and($grid[$empA->id]['totals']['holidays'])->toBe(1)
-            ->and($grid[$empA->id]['totals']['workdays'])->toBeGreaterThan(100);
+            ->and($grid[$empA->id]['totals']['workdays'])->toBeGreaterThan(100)
+            ->and($grid[$empA->id]['totals'])->toHaveKey('remaining_leave');
+
+        $columnNames = collect($instance->getTable()->getColumns())->map->getName()->all();
+
+        expect($columnNames)
+            ->toContain('totals.workdays')
+            ->toContain('totals.present')
+            ->toContain('totals.absent')
+            ->toContain('totals.on_leave')
+            ->toContain('totals.remaining_leave')
+            ->toContain('totals.absence_rate')
+            ->toContain('totals.minutes')
+            ->and(collect($columnNames)->filter(fn (string $name): bool => str_starts_with($name, 'months.'))->all())->toBe([]);
     } finally {
         Carbon::setTestNow();
     }
@@ -1704,6 +1718,47 @@ it('scopes register employees by barcode, registered attendance writer plugin, o
             ->not->toContain($empUnenrolled->id);
     } finally {
         WriterRegistry::flush();
+        Carbon::setTestNow();
+    }
+});
+
+it('executes a bounded number of queries when summarizing a full year for multiple employees', function () {
+    Carbon::setTestNow('2026-09-15 12:00:00');
+
+    try {
+        actingAsOverviewUser();
+
+        $company = Company::whereKey(current_company_id())->firstOrFail();
+        $calendar = createWeekCalendar($company->id);
+
+        $employees = collect(range(1, 5))->map(function (int $index) use ($calendar, $company): Employee {
+            $employee = createOverviewEmployee("Year Perf Emp {$index}", $calendar, $company->id);
+
+            Attendance::create([
+                'employee_id' => $employee->id,
+                'work_date'   => '2026-09-07',
+                'check_in'    => '2026-09-07 08:00:00',
+                'check_out'   => '2026-09-07 17:00:00',
+                'source'      => 'manual',
+                'company_id'  => $company->id,
+            ]);
+
+            return $employee;
+        });
+
+        $queries = [];
+        DB::listen(function ($q) use (&$queries): void {
+            $sql = preg_replace('/\b\d+\b/', '?', $q->sql);
+            $queries[$sql] = ($queries[$sql] ?? 0) + 1;
+        });
+
+        $rows = app(AttendanceOverviewService::class)->registerYearly($employees, 2026);
+        arsort($queries);
+        $queryCount = array_sum($queries);
+
+        expect($rows)->toHaveCount(5)
+            ->and($queryCount)->toBeLessThan(30, json_encode(array_slice($queries, 0, 5, true)));
+    } finally {
         Carbon::setTestNow();
     }
 });

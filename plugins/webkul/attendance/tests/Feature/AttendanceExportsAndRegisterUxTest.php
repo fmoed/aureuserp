@@ -89,25 +89,6 @@ it('formats minutes as register hours with optional signs', function () {
         ->and(AttendanceRegisterTable::formatCount(20.0))->toBe('20');
 });
 
-it('pairs worked days and hours in a yearly month cell', function () {
-    $cell = [
-        'present'           => 20,
-        'absent'            => 2,
-        'on_leave'          => 1,
-        'minutes'           => 9480,
-        'scheduled_minutes' => 9600,
-        'overtime_minutes'  => 60,
-    ];
-
-    expect(AttendanceRegisterTable::formatYearCell($cell))->toBe('20d · 158h')
-        ->and(AttendanceRegisterTable::yearCellDetails('2026-09-01', $cell))
-        ->toContain('September 2026')
-        ->toContain('Present days: 20')
-        ->toContain('Worked hours: 158:00')
-        ->toContain('Scheduled hours: 160:00')
-        ->toContain('Overtime: 01:00');
-});
-
 it('renders the variance and scheduled hours columns on the totals register', function () {
     Carbon::setTestNow('2026-09-15 12:00:00');
 
@@ -157,7 +138,7 @@ it('renders the variance and scheduled hours columns on the totals register', fu
     }
 });
 
-it('renders monthly day-and-hours cells in the yearly register', function () {
+it('renders the full totals columns in the yearly register without per-month cells', function () {
     Carbon::setTestNow('2026-09-15 12:00:00');
 
     try {
@@ -181,26 +162,22 @@ it('renders monthly day-and-hours cells in the yearly register', function () {
                 'view_mode' => 'year',
                 'year'      => 2026,
             ], 'filterForm')
-            ->call('applyFilters');
+            ->call('applyFilters')
+            ->assertDontSee(',,,,,');
 
-        $columns = collect($component->instance()->getTable()->getColumns());
+        $names = collect($component->instance()->getTable()->getColumns())->map->getName()->all();
 
-        expect($columns->map->getName()->all())
-            ->toContain('months.2026-09-01')
+        expect($names)
+            ->not->toContain('months.2026-09-01')
+            ->toContain('totals.workdays')
             ->toContain('totals.present')
             ->toContain('totals.absent')
-            ->toContain('totals.minutes');
-
-        $september = $columns->first(fn (object $column): bool => $column->getName() === 'months.2026-09-01');
-
-        expect($september->formatState([
-            'present'           => 1,
-            'absent'            => 0,
-            'on_leave'          => 0,
-            'minutes'           => 480,
-            'scheduled_minutes' => 480,
-            'overtime_minutes'  => 0,
-        ]))->toBe('1d · 8h');
+            ->toContain('totals.on_leave')
+            ->toContain('totals.remaining_leave')
+            ->toContain('totals.absence_rate')
+            ->toContain('totals.minutes')
+            ->toContain('totals.overtime_minutes')
+            ->toContain('totals.shortfall_minutes');
     } finally {
         Carbon::setTestNow();
     }
