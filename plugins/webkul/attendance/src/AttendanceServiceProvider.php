@@ -9,6 +9,7 @@ use Webkul\Attendance\Models\Attendance;
 use Webkul\Attendance\Models\AttendanceEvent;
 use Webkul\Attendance\Policies\AttendanceEventPolicy;
 use Webkul\Attendance\Policies\AttendancePolicy;
+use Webkul\Attendance\Settings\AttendanceSettings;
 use Webkul\PluginManager\Console\Commands\InstallCommand;
 use Webkul\PluginManager\Console\Commands\UninstallCommand;
 use Webkul\PluginManager\Package;
@@ -54,6 +55,8 @@ class AttendanceServiceProvider extends PackageServiceProvider
 
     public function packageRegistered(): void
     {
+        $this->app->scoped(AttendanceSettings::class, fn (): AttendanceSettings => new AttendanceSettings);
+
         Panel::configureUsing(function (Panel $panel): void {
             $panel->plugin(AttendancePlugin::make());
         });
