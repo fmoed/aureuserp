@@ -31,6 +31,11 @@ class ShiftWindowResolver
      */
     private array $windowCache = [];
 
+    /**
+     * @var array<string, int>
+     */
+    private array $lunchCache = [];
+
     public function resolveCalendarFor(Employee $employee): ?Calendar
     {
         return $this->overview->calendarFor($employee);
@@ -187,6 +192,12 @@ class ShiftWindowResolver
 
     public function lunchMinutesForDay(Calendar $calendar, string $workDate, string $timezone): int
     {
+        $cacheKey = $calendar->getKey().'|'.$workDate.'|'.$timezone;
+
+        if (isset($this->lunchCache[$cacheKey])) {
+            return $this->lunchCache[$cacheKey];
+        }
+
         $date = Carbon::parse($workDate, $timezone)->startOfDay();
         $weekday = strtolower($date->englishDayOfWeek);
 
@@ -219,7 +230,7 @@ class ShiftWindowResolver
             $lunch += max(0, $toMinutes - $fromMinutes);
         }
 
-        return $lunch;
+        return $this->lunchCache[$cacheKey] = $lunch;
     }
 
     public function scheduledMinutesForDay(Calendar $calendar, string $workDate, string $timezone): int
