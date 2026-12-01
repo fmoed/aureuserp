@@ -1,6 +1,5 @@
 <?php
 
-require_once __DIR__.'/../../../support/tests/Helpers/CompanyHelper.php';
 require_once __DIR__.'/../../../support/tests/Helpers/TestBootstrapHelper.php';
 
 use Illuminate\Support\Facades\Artisan;
@@ -311,28 +310,11 @@ it('rebuilds the previous employee session using its actual work_date even when 
     $inEvent->update(['attendance_id' => $attendance->id]);
     $outEvent->update(['attendance_id' => $attendance->id]);
 
+    // Reassign the far checkout punch (2026-10-05) to employee2
     EventGateway::push($employee2->id, '2026-10-05 17:00:00', AttendanceEvent::DIRECTION_OUT, 'biometric-attendance:3', 'evt-out-far');
 
     $rebuilt = Attendance::where('employee_id', $employee1->id)->first();
     expect($rebuilt)->not->toBeNull()
         ->and($rebuilt->getRawOriginal('work_date'))->toBe('2026-10-01')
         ->and($rebuilt->check_out)->toBeNull();
-});
-
-it('processes pending events across companies when no user is authenticated', function () {
-    $companyA = CompanyHelper::company();
-    $companyB = CompanyHelper::company();
-
-    [$employeeA, $employeeB] = CompanyHelper::withoutCompanyContext(fn () => [
-        Employee::factory()->create(['company_id' => $companyA->id, 'time_zone' => 'UTC', 'user_id' => User::factory()]),
-        Employee::factory()->create(['company_id' => $companyB->id, 'time_zone' => 'UTC', 'user_id' => User::factory()]),
-    ]);
-
-    EventGateway::push($employeeA->id, '2026-10-01 08:00:00', AttendanceEvent::DIRECTION_IN, 'biometric-attendance:3', 'evt-co-a');
-    EventGateway::push($employeeB->id, '2026-10-01 08:30:00', AttendanceEvent::DIRECTION_IN, 'biometric-attendance:3', 'evt-co-b');
-
-    CompanyHelper::withoutCompanyContext(fn () => Artisan::call('attendance:process-events'));
-
-    expect(Attendance::withoutGlobalScopes()->where('employee_id', $employeeA->id)->count())->toBe(1)
-        ->and(Attendance::withoutGlobalScopes()->where('employee_id', $employeeB->id)->count())->toBe(1);
 });

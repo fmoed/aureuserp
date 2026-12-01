@@ -46,6 +46,7 @@ class EventGateway
             $previousAttendance = $event->attendance_id !== null
                 ? Attendance::withoutGlobalScope(CompanyScope::class)->find($event->attendance_id)
                 : null;
+            $writer = Attendance::sourceWriter($source);
 
             $event->update([
                 'employee_id'   => $employee->getKey(),
@@ -53,7 +54,7 @@ class EventGateway
                 'attendance_id' => null,
             ]);
 
-            if ($previousEmployee !== null) {
+            if ($previousEmployee !== null && $writer !== null) {
                 $anchorDay = $previousAttendance !== null
                     ? ($previousAttendance->work_date instanceof Carbon
                         ? $previousAttendance->work_date->copy()

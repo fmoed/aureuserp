@@ -73,10 +73,6 @@ class AttendanceRegisterTable
         if ($page->registerView === AttendanceOverview::REGISTER_TOTALS || $page->rangeMode === 'year') {
             // Totals sit next to the name; the long roster name goes last so
             // the eye connects each row of numbers to its employee at once.
-            if ($page->rangeMode === 'year') {
-                return self::baseTable($table, $page, $grid, array_merge([$nameColumn], self::buildYearColumns($grid), [$scheduleColumn]));
-            }
-
             return self::baseTable($table, $page, $grid, array_merge([$nameColumn], self::totalsColumns($grid), [$scheduleColumn]));
         }
 
@@ -302,63 +298,35 @@ class AttendanceRegisterTable
                 ->toggleable(isToggledHiddenByDefault: true);
         }
 
-        return $columns;
-    }
+        foreach (AttendanceOverviewService::activeLeaveTypes() as $leaveType) {
+            $typeId = $leaveType['id'];
 
-    /**
-     * Monthly cells for the yearly register: one column per elapsed month,
-     * each cell pairing worked days with worked hours (`20d · 158h`) and
-     * carrying the full month breakdown in its native title tooltip, plus
-     * trailing yearly totals.
-     *
-     * @param  Collection<int, array>  $grid
-     * @return list<TextColumn>
-     */
-    protected static function buildYearColumns(mixed $grid): array
-    {
-        $monthStarts = $grid
-            ->flatMap(fn (array $row): array => array_keys($row['cells'] ?? []))
-            ->unique()
-            ->sort()
-            ->values();
+            $columns[] = TextColumn::make('totals.leave_type.'.$typeId)
+                ->label($leaveType['name'])
+                ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['taken'] ?? 0))
+                ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
+                ->description(function (Employee $record) use ($grid, $typeId): ?string {
+                    $remaining = $grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['remaining'] ?? null;
 
-        $columns = [];
+                    return $remaining !== null
+                        ? __('attendance::filament/pages/overview.table.columns.leave-remaining-short', ['count' => self::formatCount($remaining)])
+                        : null;
+                })
+                ->tooltip(function (Employee $record) use ($grid, $typeId): ?string {
+                    $entry = $grid[$record->getKey()]['totals']['leave_by_type'][$typeId] ?? null;
 
-        foreach ($monthStarts as $monthStart) {
-            $columns[] = TextColumn::make('months.'.$monthStart)
-                ->label(Carbon::parse($monthStart)->translatedFormat('M Y'))
-                ->state(fn (Employee $record): array => $grid[$record->getKey()]['cells'][$monthStart] ?? [])
-                ->formatStateUsing(fn (mixed $state): string => is_array($state) ? self::formatYearCell($state) : '')
-                ->tooltip(fn (mixed $state): ?string => is_array($state) ? self::yearCellDetails($monthStart, $state) : null)
+                    if ($entry === null || ($entry['allocated'] ?? null) === null) {
+                        return null;
+                    }
+
+                    return __('attendance::filament/pages/overview.table.columns.leave-allocated').': '.self::formatCount($entry['allocated'])
+                        .' · '.__('attendance::filament/pages/overview.table.columns.remaining-leave').': '.self::formatCount($entry['remaining'] ?? 0);
+                })
                 ->size(TextSize::Small)
                 ->alignCenter()
-                ->width('7rem')
-                ->extraHeaderAttributes(['class' => 'fi-reg-day-header']);
+                ->width('110px')
+                ->toggleable();
         }
-
-        $columns[] = TextColumn::make('totals.present')
-            ->label(__('attendance::filament/pages/overview.grid.totals.present'))
-            ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['present'] ?? 0))
-            ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
-            ->size(TextSize::Small)
-            ->alignCenter()
-            ->width('110px')
-            ->toggleable();
-
-        $columns[] = TextColumn::make('totals.absent')
-            ->label(__('attendance::filament/pages/overview.grid.totals.absent'))
-            ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['absent'] ?? 0))
-            ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
-            ->size(TextSize::Small)
-            ->alignCenter()
-            ->width('110px')
-            ->toggleable();
-
-        $columns[] = self::minutesColumn(
-            'totals.minutes',
-            __('attendance::filament/pages/overview.table.columns.worked-hours'),
-            fn (Employee $record): int => (int) ($grid[$record->getKey()]['totals']['minutes'] ?? 0),
-        )->toggleable();
 
         return $columns;
     }
@@ -400,34 +368,6 @@ class AttendanceRegisterTable
         $absolute = abs($minutes);
 
         return sprintf('%s%02d:%02d', $sign, intdiv($absolute, 60), $absolute % 60);
-    }
-
-    /**
-     * @param  array{present?: int|float, minutes?: int, scheduled_minutes?: int, overtime_minutes?: int}  $cell
-     */
-    public static function formatYearCell(array $cell): string
-    {
-        $days = self::formatCount($cell['present'] ?? 0);
-        $hours = intdiv((int) ($cell['minutes'] ?? 0), 60);
-
-        return $days.'d · '.$hours.'h';
-    }
-
-    /**
-     * @param  array{present?: int|float, absent?: int|float, on_leave?: int|float, minutes?: int, scheduled_minutes?: int, overtime_minutes?: int}  $cell
-     */
-    public static function yearCellDetails(string $monthStart, array $cell): string
-    {
-        $parts = [
-            __('attendance::filament/pages/overview.grid.totals.present').': '.self::formatCount($cell['present'] ?? 0),
-            __('attendance::filament/pages/overview.grid.totals.absent').': '.self::formatCount($cell['absent'] ?? 0),
-            __('attendance::filament/pages/overview.grid.totals.on-leave').': '.self::formatCount($cell['on_leave'] ?? 0),
-            __('attendance::filament/pages/overview.table.columns.worked-hours').': '.self::formatMinutesToHours((int) ($cell['minutes'] ?? 0)),
-            __('attendance::filament/pages/overview.table.columns.scheduled-hours').': '.self::formatMinutesToHours((int) ($cell['scheduled_minutes'] ?? 0)),
-            __('attendance::filament/pages/overview.table.columns.overtime-hours').': '.self::formatMinutesToHours((int) ($cell['overtime_minutes'] ?? 0)),
-        ];
-
-        return Carbon::parse($monthStart)->translatedFormat('F Y').' — '.implode(' · ', $parts);
     }
 
     /**
