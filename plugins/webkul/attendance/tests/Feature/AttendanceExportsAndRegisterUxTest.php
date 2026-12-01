@@ -407,3 +407,87 @@ it('places overview exports in toolbar, syncs filters/search/columns, and report
         Carbon::setTestNow();
     }
 });
+
+it('displays taken / remaining per leave type column in monthly and yearly summary', function () {
+    Carbon::setTestNow('2026-09-15 12:00:00');
+
+    try {
+        $company = CompanyHelper::company();
+        $user = uxRegisterUser($company);
+
+        $calendar = uxCalendar(['company_id' => $company->id]);
+        $employee = uxEmployee($calendar, 'Leave Breakdown Emp', $company->id);
+
+        $annualType = LeaveType::create([
+            'name'                  => 'Annual Leave',
+            'leave_validation_type' => 'no_validation',
+            'requires_allocation'   => 'yes',
+            'is_active'             => true,
+            'company_id'            => $company->id,
+        ]);
+
+        $sickType = LeaveType::create([
+            'name'                  => 'Sick Leave',
+            'leave_validation_type' => 'no_validation',
+            'requires_allocation'   => 'no',
+            'is_active'             => true,
+            'company_id'            => $company->id,
+        ]);
+
+        LeaveAllocation::create([
+            'name'              => 'Annual 2026',
+            'employee_id'       => $employee->id,
+            'holiday_status_id' => $annualType->id,
+            'number_of_days'    => 15,
+            'state'             => State::VALIDATE_TWO,
+            'date_from'         => '2026-01-01',
+            'date_to'           => '2026-12-31',
+            'company_id'        => $company->id,
+        ]);
+
+        Leave::create([
+            'employee_id'       => $employee->id,
+            'holiday_status_id' => $annualType->id,
+            'user_id'           => $user->id,
+            'date_from'         => '2026-09-07 00:00:00',
+            'date_to'           => '2026-09-08 00:00:00',
+            'request_date_from' => '2026-09-07',
+            'request_date_to'   => '2026-09-08',
+            'number_of_days'    => 2,
+            'state'             => State::VALIDATE_TWO,
+            'company_id'        => $company->id,
+        ]);
+
+        Leave::create([
+            'employee_id'       => $employee->id,
+            'holiday_status_id' => $sickType->id,
+            'user_id'           => $user->id,
+            'date_from'         => '2026-09-09 00:00:00',
+            'date_to'           => '2026-09-09 00:00:00',
+            'request_date_from' => '2026-09-09',
+            'request_date_to'   => '2026-09-09',
+            'number_of_days'    => 1,
+            'state'             => State::VALIDATE_TWO,
+            'company_id'        => $company->id,
+        ]);
+
+        $component = Livewire::test(AttendanceOverview::class)
+            ->call('showRegisterView', 'totals')
+            ->assertSee('Annual Leave')
+            ->assertSee('Sick Leave')
+            ->assertSee('2 / 13')
+            ->assertSee('1 / 0');
+
+        $component->fillForm([
+            'view_mode' => 'year',
+            'year'      => 2026,
+        ], 'filterForm')
+            ->call('applyFilters')
+            ->assertSee('Annual Leave')
+            ->assertSee('Sick Leave')
+            ->assertSee('2 / 13')
+            ->assertSee('1 / 0');
+    } finally {
+        Carbon::setTestNow();
+    }
+});

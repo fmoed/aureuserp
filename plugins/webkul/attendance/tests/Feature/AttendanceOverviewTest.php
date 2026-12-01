@@ -1517,7 +1517,10 @@ it('locks each totals value to its own column in order', function () {
             ->instance();
 
         $columns = collect($page->getTable()->getColumns());
-        $names = $columns->map->getName()->values()->all();
+        $names = $columns->map->getName()
+            ->reject(fn (string $name): bool => str_starts_with($name, 'totals.leave_type.'))
+            ->values()
+            ->all();
 
         expect($names)->toBe([
             'name',
