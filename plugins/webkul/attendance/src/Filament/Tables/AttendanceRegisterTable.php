@@ -298,6 +298,24 @@ class AttendanceRegisterTable
                 ->toggleable(isToggledHiddenByDefault: true);
         }
 
+        foreach (AttendanceOverviewService::activeLeaveTypes() as $leaveType) {
+            $typeId = $leaveType['id'];
+
+            $columns[] = TextColumn::make('totals.leave_type.'.$typeId)
+                ->label($leaveType['name'])
+                ->state(function (Employee $record) use ($grid, $typeId): string {
+                    $entry = $grid[$record->getKey()]['totals']['leave_by_type'][$typeId] ?? null;
+                    $taken = self::formatCount($entry['taken'] ?? 0);
+                    $remaining = self::formatCount($entry['remaining'] ?? 0);
+
+                    return "\u{200E}{$taken} / {$remaining}";
+                })
+                ->size(TextSize::Small)
+                ->alignCenter()
+                ->width('110px')
+                ->toggleable();
+        }
+
         return $columns;
     }
 

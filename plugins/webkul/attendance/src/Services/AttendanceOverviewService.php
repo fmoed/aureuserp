@@ -25,6 +25,7 @@ use Webkul\TimeOff\Enums\State;
 use Webkul\TimeOff\Models\Leave;
 use Webkul\TimeOff\Models\LeaveAllocation;
 use Webkul\TimeOff\Models\LeaveMandatoryDay;
+use Webkul\TimeOff\Models\LeaveType;
 
 /**
  * Present/absent engine behind the attendance overview and the absence
@@ -139,6 +140,27 @@ class AttendanceOverviewService
     protected function resolver(): ShiftWindowResolver
     {
         return $this->resolverInstance ??= new ShiftWindowResolver($this);
+    }
+
+    /**
+     * @return list<array{id: int, name: string}>
+     */
+    public static function activeLeaveTypes(): array
+    {
+        if (! Package::isPluginInstalled('time-off') || ! Schema::hasTable('time_off_leave_types')) {
+            return [];
+        }
+
+        return LeaveType::query()
+            ->where(fn (Builder $q) => $q->where('is_active', true)->orWhereNull('is_active'))
+            ->orderBy('sort')
+            ->orderBy('id')
+            ->get(['id', 'name'])
+            ->map(fn (LeaveType $type): array => [
+                'id'   => (int) $type->getKey(),
+                'name' => (string) $type->name,
+            ])
+            ->all();
     }
 
     public static function rangeDays(string|Carbon $from, string|Carbon $to): int
@@ -915,7 +937,7 @@ class AttendanceOverviewService
                 $used = (float) ($taken[(int) $empId][(int) $typeId] ?? 0.0);
                 $remaining = (bool) ($type?->allows_negative ?? false) ? ($allocated - $used) : max(0.0, $allocated - $used);
                 $totalRemaining += $remaining;
-                $balances[] = [
+                $balances[(int) $typeId] = [
                     'name'      => (string) ($type?->name ?? ''),
                     'allocated' => $round($allocated),
                     'remaining' => $round($remaining),
@@ -983,6 +1005,26 @@ class AttendanceOverviewService
         $leaveBalance = $this->leaveBalancesCache[$employee->getKey().'|'.($referenceDate ?? Carbon::today())->year]
             ?? ['remaining_leave' => 0, 'leave_balances' => []];
 
+        $leaveTakenByType = [];
+
+        foreach ($entries as $entry) {
+            $typeId = $entry['leave_type_id'] ?? null;
+            $leaveWeight = (float) ($entry['leave_weight'] ?? 0);
+
+            if ($typeId !== null && $leaveWeight > 0) {
+                $leaveTakenByType[$typeId] = ($leaveTakenByType[$typeId] ?? 0.0) + $leaveWeight;
+            }
+        }
+
+        $leaveByType = [];
+
+        foreach (array_unique([...array_keys($leaveTakenByType), ...array_keys($leaveBalance['leave_balances'])]) as $typeId) {
+            $leaveByType[$typeId] = [
+                'taken'     => $weight((float) ($leaveTakenByType[$typeId] ?? 0.0)),
+                'remaining' => $leaveBalance['leave_balances'][$typeId]['remaining'] ?? 0,
+            ];
+        }
+
         return [
             'employee_id'           => $employee->getKey(),
             'name'                  => $employee->name,
@@ -993,6 +1035,7 @@ class AttendanceOverviewService
             'on_leave'              => $onLeave,
             'remaining_leave'       => $leaveBalance['remaining_leave'],
             'leave_balances'        => $leaveBalance['leave_balances'],
+            'leave_by_type'         => $leaveByType,
             'paid_leave_days'       => $weight((float) $paidLeave),
             'unpaid_leave_days'     => $weight($unpaidLeave),
             'paid_leave_minutes'    => (int) $paidLeaveMinutes,
@@ -1443,6 +1486,7 @@ class AttendanceOverviewService
 
         return array_merge($day, [
             'name'          => $employee->name,
+            'leave_type_id' => $leave?->holiday_status_id ? (int) $leave->holiday_status_id : null,
             'leave_label'   => $leaveLabel,
             'half_day'      => $halfDay,
             'leave_unpaid'  => (bool) $leave?->holidayStatus?->unpaid,
