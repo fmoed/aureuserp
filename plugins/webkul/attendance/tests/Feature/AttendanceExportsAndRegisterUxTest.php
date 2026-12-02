@@ -501,11 +501,7 @@ it('displays grouped taken and remaining columns for allocated leave types in mo
         ]);
 
         $component = Livewire::test(AttendanceOverview::class)
-            ->call('showRegisterView', 'totals')
-            ->assertSee('Annual Leave')
-            ->assertSee('Taken')
-            ->assertSee('Remaining')
-            ->assertSee('Sick Leave');
+            ->call('showRegisterView', 'totals');
 
         $monthlyCols = collect($component->instance()->getTable()->getColumns());
         $annualTakenCol = $monthlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id.'.taken');
@@ -513,7 +509,10 @@ it('displays grouped taken and remaining columns for allocated leave types in mo
         $sickCol = $monthlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$sickType->id);
         $sickRemainingCol = $monthlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$sickType->id.'.remaining');
 
-        expect($annualTakenCol->record($employee)->getState())->toBe(2.0)
+        expect($annualTakenCol->isToggledHidden())->toBeTrue()
+            ->and($annualRemainingCol->isToggledHidden())->toBeTrue()
+            ->and($sickCol->isToggledHidden())->toBeTrue()
+            ->and($annualTakenCol->record($employee)->getState())->toBe(2.0)
             ->and($annualRemainingCol->record($employee)->getState())->toBe(10)
             ->and($annualRemainingCol->record($employee)->getTooltip())->toContain('Allocated: 15', 'Remaining leave: 10')
             ->and($annualRemainingCol->record($unallocatedEmployee)->getState())->toBeNull()
@@ -524,11 +523,7 @@ it('displays grouped taken and remaining columns for allocated leave types in mo
             'view_mode' => 'year',
             'year'      => 2026,
         ], 'filterForm')
-            ->call('applyFilters')
-            ->assertSee('Annual Leave')
-            ->assertSee('Taken')
-            ->assertSee('Remaining')
-            ->assertSee('Sick Leave');
+            ->call('applyFilters');
 
         $yearlyCols = collect($component->instance()->getTable()->getColumns());
         $yearlyAnnualTakenCol = $yearlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id.'.taken');

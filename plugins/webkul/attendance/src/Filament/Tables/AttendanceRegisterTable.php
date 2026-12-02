@@ -311,7 +311,7 @@ class AttendanceRegisterTable
                         ->size(TextSize::Small)
                         ->alignCenter()
                         ->width('65px')
-                        ->toggleable(),
+                        ->toggleable(isToggledHiddenByDefault: true),
 
                     TextColumn::make('totals.leave_type.'.$typeId.'.remaining')
                         ->label(__('attendance::filament/pages/overview.table.columns.leave-remaining'))
@@ -331,7 +331,7 @@ class AttendanceRegisterTable
                         ->size(TextSize::Small)
                         ->alignCenter()
                         ->width('65px')
-                        ->toggleable(),
+                        ->toggleable(isToggledHiddenByDefault: true),
                 ])->alignCenter();
 
                 continue;
@@ -344,7 +344,7 @@ class AttendanceRegisterTable
                 ->size(TextSize::Small)
                 ->alignCenter()
                 ->width('90px')
-                ->toggleable();
+                ->toggleable(isToggledHiddenByDefault: true);
         }
 
         return $columns;
