@@ -21,6 +21,7 @@ use Webkul\Support\Models\Calendar;
 use Webkul\Support\Models\CalendarLeave;
 use Webkul\Support\Models\Scopes\CompanyScope;
 use Webkul\TimeOff\Enums\LeaveValidationType;
+use Webkul\TimeOff\Enums\RequiresAllocation;
 use Webkul\TimeOff\Enums\State;
 use Webkul\TimeOff\Models\Leave;
 use Webkul\TimeOff\Models\LeaveAllocation;
@@ -143,7 +144,7 @@ class AttendanceOverviewService
     }
 
     /**
-     * @return list<array{id: int, name: string}>
+     * @return list<array{id: int, name: string, requires_allocation: bool}>
      */
     public static function activeLeaveTypes(): array
     {
@@ -155,10 +156,11 @@ class AttendanceOverviewService
             ->where(fn (Builder $q) => $q->where('is_active', true)->orWhereNull('is_active'))
             ->orderBy('sort')
             ->orderBy('id')
-            ->get(['id', 'name'])
+            ->get(['id', 'name', 'requires_allocation'])
             ->map(fn (LeaveType $type): array => [
-                'id'   => (int) $type->getKey(),
-                'name' => (string) $type->name,
+                'id'                  => (int) $type->getKey(),
+                'name'                => (string) $type->name,
+                'requires_allocation' => $type->requires_allocation === RequiresAllocation::YES->value,
             ])
             ->all();
     }

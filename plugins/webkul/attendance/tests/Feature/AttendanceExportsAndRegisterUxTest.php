@@ -408,7 +408,7 @@ it('places overview exports in toolbar, syncs filters/search/columns, and report
     }
 });
 
-it('displays taken days and remaining description only for allocated leave types in monthly and yearly summary', function () {
+it('displays grouped taken and remaining columns for allocated leave types in monthly and yearly summary', function () {
     Carbon::setTestNow('2026-09-15 12:00:00');
 
     try {
@@ -417,6 +417,7 @@ it('displays taken days and remaining description only for allocated leave types
 
         $calendar = uxCalendar(['company_id' => $company->id]);
         $employee = uxEmployee($calendar, 'Leave Breakdown Emp', $company->id);
+        $unallocatedEmployee = uxEmployee($calendar, 'Unallocated Leave Emp', $company->id);
 
         $annualType = LeaveType::create([
             'name'                  => 'Annual Leave',
@@ -445,6 +446,34 @@ it('displays taken days and remaining description only for allocated leave types
             'company_id'        => $company->id,
         ]);
 
+        // March leaves (outside September monthly filter, included in yearly summary and full remaining balance)
+        Leave::create([
+            'employee_id'       => $employee->id,
+            'holiday_status_id' => $annualType->id,
+            'user_id'           => $user->id,
+            'date_from'         => '2026-03-09 00:00:00',
+            'date_to'           => '2026-03-11 00:00:00',
+            'request_date_from' => '2026-03-09',
+            'request_date_to'   => '2026-03-11',
+            'number_of_days'    => 3,
+            'state'             => State::VALIDATE_TWO,
+            'company_id'        => $company->id,
+        ]);
+
+        Leave::create([
+            'employee_id'       => $employee->id,
+            'holiday_status_id' => $sickType->id,
+            'user_id'           => $user->id,
+            'date_from'         => '2026-03-12 00:00:00',
+            'date_to'           => '2026-03-12 00:00:00',
+            'request_date_from' => '2026-03-12',
+            'request_date_to'   => '2026-03-12',
+            'number_of_days'    => 1,
+            'state'             => State::VALIDATE_TWO,
+            'company_id'        => $company->id,
+        ]);
+
+        // September leaves (inside September monthly filter)
         Leave::create([
             'employee_id'       => $employee->id,
             'holiday_status_id' => $annualType->id,
@@ -474,21 +503,22 @@ it('displays taken days and remaining description only for allocated leave types
         $component = Livewire::test(AttendanceOverview::class)
             ->call('showRegisterView', 'totals')
             ->assertSee('Annual Leave')
-            ->assertSee('Sick Leave')
-            ->assertSee('13 left')
-            ->assertDontSee('0 left');
+            ->assertSee('Taken')
+            ->assertSee('Remaining')
+            ->assertSee('Sick Leave');
 
-        $annualCol = collect($component->instance()->getTable()->getColumns())
-            ->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id);
-        $sickCol = collect($component->instance()->getTable()->getColumns())
-            ->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$sickType->id);
+        $monthlyCols = collect($component->instance()->getTable()->getColumns());
+        $annualTakenCol = $monthlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id.'.taken');
+        $annualRemainingCol = $monthlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id.'.remaining');
+        $sickCol = $monthlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$sickType->id);
+        $sickRemainingCol = $monthlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$sickType->id.'.remaining');
 
-        expect($annualCol->record($employee)->getState())->toBe(2.0)
-            ->and($annualCol->record($employee)->getDescriptionBelow())->toBe('13 left')
-            ->and($annualCol->record($employee)->getTooltip())->toContain('Allocated: 15', 'Remaining leave: 13')
+        expect($annualTakenCol->record($employee)->getState())->toBe(2.0)
+            ->and($annualRemainingCol->record($employee)->getState())->toBe(10)
+            ->and($annualRemainingCol->record($employee)->getTooltip())->toContain('Allocated: 15', 'Remaining leave: 10')
+            ->and($annualRemainingCol->record($unallocatedEmployee)->getState())->toBeNull()
             ->and($sickCol->record($employee)->getState())->toBe(1.0)
-            ->and($sickCol->record($employee)->getDescriptionBelow())->toBeNull()
-            ->and($sickCol->record($employee)->getTooltip())->toBeNull();
+            ->and($sickRemainingCol)->toBeNull();
 
         $component->fillForm([
             'view_mode' => 'year',
@@ -496,9 +526,18 @@ it('displays taken days and remaining description only for allocated leave types
         ], 'filterForm')
             ->call('applyFilters')
             ->assertSee('Annual Leave')
-            ->assertSee('Sick Leave')
-            ->assertSee('13 left')
-            ->assertDontSee('0 left');
+            ->assertSee('Taken')
+            ->assertSee('Remaining')
+            ->assertSee('Sick Leave');
+
+        $yearlyCols = collect($component->instance()->getTable()->getColumns());
+        $yearlyAnnualTakenCol = $yearlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id.'.taken');
+        $yearlyAnnualRemainingCol = $yearlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$annualType->id.'.remaining');
+        $yearlySickCol = $yearlyCols->firstWhere(fn ($col): bool => $col->getName() === 'totals.leave_type.'.$sickType->id);
+
+        expect($yearlyAnnualTakenCol->record($employee)->getState())->toBe(5.0)
+            ->and($yearlyAnnualRemainingCol->record($employee)->getState())->toBe(10)
+            ->and($yearlySickCol->record($employee)->getState())->toBe(2.0);
     } finally {
         Carbon::setTestNow();
     }
