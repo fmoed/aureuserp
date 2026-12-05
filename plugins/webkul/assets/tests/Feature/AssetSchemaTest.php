@@ -12,11 +12,13 @@ use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetCategory;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetMovement;
 use Webkul\Asset\Models\AssetProduct;
 use Webkul\Asset\Models\AssetSite;
 use Webkul\Asset\Models\AssetSiteType;
 use Webkul\Asset\Models\AssetWarehouse;
+use Webkul\Asset\Services\AssetCustodyService;
 use Webkul\Employee\Models\Employee;
 use Webkul\Security\Models\User;
 use Webkul\Support\Exceptions\CrossCompanyException;
@@ -74,7 +76,7 @@ it('rejects duplicate serial numbers even after the asset is soft deleted', func
     $asset->delete();
 
     expect(fn () => Asset::factory()->company($company)->create(['asset_tag' => 'AST-00002', 'serial_no' => 'SN-1']))
-        ->toThrow(QueryException::class);
+        ->toThrow(ValidationException::class);
 });
 
 it('allows multiple null serial numbers and the same serial in another company', function () {
@@ -99,29 +101,40 @@ it('enforces mandatory warehouse for available assets', function () {
         ->toThrow(ValidationException::class);
 });
 
-it('clears warehouse and requires employee when asset status is held', function () {
+it('clears warehouse and creates custody record when asset status is held', function () {
     $company = Company::factory()->create();
     $employee = Employee::factory()->create(['company_id' => $company->id, 'user_id' => User::factory(), 'is_active' => true]);
 
     $asset = Asset::factory()->company($company)->heldByEmployee($employee)->create();
+    $custody = $asset->custodies()->first();
 
     expect($asset->status)->toBe(AssetStatus::Held)
         ->and($asset->warehouse_id)->toBeNull()
-        ->and($asset->current_employee_id)->toBe($employee->id);
+        ->and((float) $asset->available_quantity)->toBe(0.0)
+        ->and($custody)->not->toBeNull()
+        ->and($custody->employee_id)->toBe($employee->id);
+
+    expect(fn () => AssetCustody::query()->create([
+        'company_id'  => $company->id,
+        'asset_id'    => $asset->id,
+        'employee_id' => null,
+        'site_id'     => null,
+        'quantity'    => 1,
+    ]))->toThrow(ValidationException::class);
 });
 
-it('clears warehouse and holder fields when asset is scrapped or lost', function () {
+it('clears warehouse and holds zero open custody when asset is scrapped or lost', function () {
     $company = Company::factory()->create();
 
     $scrapped = Asset::factory()->company($company)->scrapped()->create();
     $lost = Asset::factory()->company($company)->lost()->create();
 
     expect($scrapped->warehouse_id)->toBeNull()
-        ->and($scrapped->current_employee_id)->toBeNull()
-        ->and($scrapped->current_site_id)->toBeNull()
+        ->and((float) $scrapped->available_quantity)->toBe(0.0)
+        ->and($scrapped->custodies()->count())->toBe(0)
         ->and($lost->warehouse_id)->toBeNull()
-        ->and($lost->current_employee_id)->toBeNull()
-        ->and($lost->current_site_id)->toBeNull();
+        ->and((float) $lost->available_quantity)->toBe(0.0)
+        ->and($lost->custodies()->count())->toBe(0);
 });
 
 it('automatically creates an initial registered movement on asset creation', function () {
@@ -151,15 +164,17 @@ it('resolves model relationships and casts', function () {
     $employee = Employee::factory()->create(['company_id' => $company->id, 'user_id' => User::factory(), 'is_active' => true]);
 
     $asset = Asset::factory()->company($company)->forProduct($product)->heldByEmployee($employee, $site)->create();
+    $custody = $asset->custodies()->first();
 
     expect($asset->product)->not->toBeNull()
         ->and($asset->product->id)->toBe($product->id)
         ->and($asset->name)->toBe($product->name)
         ->and($asset->model)->toBe($product->model)
         ->and($asset->category)->toBe($product->category?->full_name)
-        ->and($asset->currentSite->id)->toBe($site->id)
-        ->and($asset->currentEmployee->id)->toBe($employee->id)
-        ->and($asset->current_holder_name)->toBe($employee->name.' — '.$site->name);
+        ->and($custody)->not->toBeNull()
+        ->and($custody->site->id)->toBe($site->id)
+        ->and($custody->employee->id)->toBe($employee->id)
+        ->and($custody->holder_display)->toBe($employee->name.' — '.$site->name);
 });
 
 it('stores default custodian on site and rejects cross-company default custodian', function () {
@@ -272,69 +287,94 @@ it('supports multi-level hierarchical asset sites, uniform usage propagation, an
 
 it('supports direct placement creation of held fixed site assets and employee custody', function () {
     $company = Company::factory()->create();
+    $product = AssetProduct::factory()->company($company)->create();
     $siteLocation = AssetSite::factory()->company($company)->assetLocation()->create(['name' => 'Data Center']);
     $custodyZone = AssetSite::factory()->company($company)->custodyZone()->create(['name' => 'Sales Office']);
     $employee = Employee::factory()->create(['company_id' => $company->id, 'user_id' => User::factory(), 'is_active' => true]);
+    $service = app(AssetCustodyService::class);
 
-    $fixedAsset = Asset::factory()->company($company)->create([
-        'status'              => AssetStatus::Held,
-        'current_site_id'     => $siteLocation->id,
-        'current_employee_id' => null,
-        'warehouse_id'        => null,
+    $fixedAsset = $service->register([
+        'company_id'        => $company->id,
+        'product_id'        => $product->id,
+        'initial_placement' => 'site_asset',
+        'site_id'           => $siteLocation->id,
     ]);
+
+    $fixedCustody = $fixedAsset->custodies()->first();
 
     expect($fixedAsset->status)->toBe(AssetStatus::Held)
         ->and($fixedAsset->warehouse_id)->toBeNull()
-        ->and($fixedAsset->current_site_id)->toBe($siteLocation->id)
-        ->and($fixedAsset->current_employee_id)->toBeNull()
-        ->and($fixedAsset->current_holder_name)->toBe($siteLocation->name);
+        ->and($fixedCustody)->not->toBeNull()
+        ->and($fixedCustody->site_id)->toBe($siteLocation->id)
+        ->and($fixedCustody->employee_id)->toBeNull()
+        ->and($fixedCustody->holder_display)->toBe($siteLocation->name);
 
-    $fixedMovement = AssetMovement::where('asset_id', $fixedAsset->id)->first();
-    expect($fixedMovement)->not->toBeNull()
-        ->and($fixedMovement->type)->toBe(MovementType::Registered)
-        ->and($fixedMovement->to_site_id)->toBe($siteLocation->id)
-        ->and($fixedMovement->to_employee_id)->toBeNull();
+    $fixedIssued = AssetMovement::where('asset_id', $fixedAsset->id)
+        ->where('type', MovementType::Issued)
+        ->first();
 
-    $empAsset = Asset::factory()->company($company)->create([
-        'status'              => AssetStatus::Held,
-        'current_site_id'     => $custodyZone->id,
-        'current_employee_id' => $employee->id,
-        'warehouse_id'        => null,
+    expect($fixedIssued)->not->toBeNull()
+        ->and($fixedIssued->custody_document_id)->not->toBeNull()
+        ->and($fixedIssued->to_site_id)->toBe($siteLocation->id)
+        ->and($fixedIssued->to_employee_id)->toBeNull();
+
+    $empAsset = $service->register([
+        'company_id'        => $company->id,
+        'product_id'        => $product->id,
+        'initial_placement' => 'employee_custody',
+        'site_id'           => $custodyZone->id,
+        'employee_id'       => $employee->id,
     ]);
 
+    $empCustody = $empAsset->custodies()->first();
+
     expect($empAsset->status)->toBe(AssetStatus::Held)
-        ->and($empAsset->current_employee_id)->toBe($employee->id)
-        ->and($empAsset->current_site_id)->toBe($custodyZone->id)
-        ->and($empAsset->current_holder_name)->toBe($employee->name.' — '.$custodyZone->name);
+        ->and($empCustody)->not->toBeNull()
+        ->and($empCustody->employee_id)->toBe($employee->id)
+        ->and($empCustody->site_id)->toBe($custodyZone->id)
+        ->and($empCustody->holder_display)->toBe($employee->name.' — '.$custodyZone->name);
 
-    $empMovement = AssetMovement::where('asset_id', $empAsset->id)->first();
-    expect($empMovement)->not->toBeNull()
-        ->and($empMovement->type)->toBe(MovementType::Registered)
-        ->and($empMovement->to_employee_id)->toBe($employee->id)
-        ->and($empMovement->to_site_id)->toBe($custodyZone->id);
+    $empIssued = AssetMovement::where('asset_id', $empAsset->id)
+        ->where('type', MovementType::Issued)
+        ->first();
 
-    expect(function () use ($company, $custodyZone) {
-        Asset::factory()->company($company)->create([
-            'status'              => AssetStatus::Held,
-            'current_site_id'     => $custodyZone->id,
-            'current_employee_id' => null,
-            'warehouse_id'        => null,
+    expect($empIssued)->not->toBeNull()
+        ->and($empIssued->to_employee_id)->toBe($employee->id)
+        ->and($empIssued->to_site_id)->toBe($custodyZone->id);
+
+    expect(function () use ($service, $company, $product, $custodyZone): void {
+        $service->register([
+            'company_id'        => $company->id,
+            'product_id'        => $product->id,
+            'initial_placement' => 'site_asset',
+            'site_id'           => $custodyZone->id,
         ]);
     })->toThrow(ValidationException::class);
 
-    expect(function () use ($company, $siteLocation, $employee) {
-        Asset::factory()->company($company)->create([
-            'status'              => AssetStatus::Held,
-            'current_site_id'     => $siteLocation->id,
-            'current_employee_id' => $employee->id,
-            'warehouse_id'        => null,
+    expect(function () use ($service, $company, $product, $siteLocation, $employee): void {
+        $service->register([
+            'company_id'        => $company->id,
+            'product_id'        => $product->id,
+            'initial_placement' => 'employee_custody',
+            'site_id'           => $siteLocation->id,
+            'employee_id'       => $employee->id,
         ]);
     })->toThrow(ValidationException::class);
 });
 
-it('adds product type and batch quantity columns to existing asset tables', function () {
+it('adds product type, tracking mode, accounting treatment, and custody separation tables', function () {
     expect(Schema::hasColumn('asset_products', 'type'))->toBeTrue()
+        ->and(Schema::hasColumn('asset_products', 'tracking_mode'))->toBeTrue()
+        ->and(Schema::hasColumn('asset_products', 'default_accounting_treatment'))->toBeTrue()
         ->and(Schema::hasColumn('assets', 'initial_quantity'))->toBeTrue()
-        ->and(Schema::hasColumn('assets', 'quantity'))->toBeTrue()
-        ->and(Schema::hasColumn('asset_movements', 'quantity'))->toBeTrue();
+        ->and(Schema::hasColumn('assets', 'available_quantity'))->toBeTrue()
+        ->and(Schema::hasColumn('assets', 'unit_cost'))->toBeTrue()
+        ->and(Schema::hasColumn('assets', 'accounting_treatment'))->toBeTrue()
+        ->and(Schema::hasColumn('assets', 'current_employee_id'))->toBeFalse()
+        ->and(Schema::hasColumn('assets', 'parent_asset_id'))->toBeFalse()
+        ->and(Schema::hasColumn('asset_movements', 'quantity'))->toBeTrue()
+        ->and(Schema::hasColumn('asset_movements', 'custody_document_id'))->toBeTrue()
+        ->and(Schema::hasTable('asset_custodies'))->toBeTrue()
+        ->and(Schema::hasTable('custody_documents'))->toBeTrue()
+        ->and(Schema::hasTable('custody_document_lines'))->toBeTrue();
 });

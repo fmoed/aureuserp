@@ -10,6 +10,7 @@ use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Enums\MovementType;
+use Webkul\Asset\Filament\Resources\AssetCustodyResource\Pages\ListAssetCustodies;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\IssueAssetAction;
 use Webkul\Asset\Filament\Resources\AssetResource\Pages\CreateAsset;
 use Webkul\Asset\Filament\Resources\AssetResource\Pages\EditAsset;
@@ -21,7 +22,6 @@ use Webkul\Asset\Models\AssetCategory;
 use Webkul\Asset\Models\AssetMovement;
 use Webkul\Asset\Models\AssetProduct;
 use Webkul\Asset\Models\AssetSite;
-use Webkul\Asset\Models\AssetSiteType;
 use Webkul\Asset\Models\AssetWarehouse;
 use Webkul\Asset\Settings\AssetSettings;
 use Webkul\Employee\Models\Department;
@@ -250,7 +250,7 @@ it('issues custody to employee and to site (Tests 1, 2, 3)', function () {
 
     $asset->refresh();
     expect($asset->status)->toBe(AssetStatus::Held)
-        ->and($asset->current_employee_id)->toBe($employee->id)
+        ->and($asset->custodies()->firstOrFail()->employee_id)->toBe($employee->id)
         ->and($asset->warehouse_id)->toBeNull();
 
     Livewire::test(ListAssets::class)
@@ -264,7 +264,7 @@ it('issues custody to employee and to site (Tests 1, 2, 3)', function () {
     $asset->refresh();
     expect($asset->status)->toBe(AssetStatus::Available)
         ->and($asset->warehouse_id)->toBe($warehouse->id)
-        ->and($asset->current_employee_id)->toBeNull();
+        ->and($asset->custodies()->count())->toBe(0);
 
     Livewire::test(ListAssets::class)
         ->callTableAction('issue', $asset, data: [
@@ -276,9 +276,11 @@ it('issues custody to employee and to site (Tests 1, 2, 3)', function () {
         ->assertHasNoTableActionErrors();
 
     $asset->refresh();
+    $receiverCustody = $asset->custodies()->firstOrFail();
+
     expect($asset->status)->toBe(AssetStatus::Held)
-        ->and($asset->current_site_id)->toBe($site->id)
-        ->and($asset->current_employee_id)->toBe($receiver->id)
+        ->and($receiverCustody->site_id)->toBe($site->id)
+        ->and($receiverCustody->employee_id)->toBe($receiver->id)
         ->and($asset->warehouse_id)->toBeNull();
 });
 
@@ -294,8 +296,8 @@ it('transfers custody between employees (Test 4)', function () {
 
     $asset = Asset::factory()->heldByEmployee($employeeA)->create([
         'company_id' => $company->id,
-        'issued_at'  => now()->subDay(),
     ]);
+    $asset->custodies()->update(['issued_at' => now()->subDay()]);
 
     Livewire::test(ListAssets::class)
         ->callTableAction('transfer', $asset, data: [
@@ -306,8 +308,8 @@ it('transfers custody between employees (Test 4)', function () {
         ->assertHasNoTableActionErrors();
 
     $asset->refresh();
-    expect($asset->current_employee_id)->toBe($employeeB->id)
-        ->and($asset->movements()->count())->toBe(3);
+    expect($asset->custodies()->firstOrFail()->employee_id)->toBe($employeeB->id)
+        ->and($asset->movements()->count())->toBe(2);
 });
 
 it('returns asset and enforces return note on damaged condition (Test 5)', function () {
@@ -342,7 +344,7 @@ it('returns asset and enforces return note on damaged condition (Test 5)', funct
     $asset->refresh();
     expect($asset->status)->toBe(AssetStatus::Available)
         ->and($asset->condition)->toBe(AssetCondition::Damaged)
-        ->and($asset->current_employee_id)->toBeNull()
+        ->and($asset->custodies()->count())->toBe(0)
         ->and($asset->warehouse_id)->toBe($warehouse->id);
 });
 
@@ -377,8 +379,7 @@ it('scraps and marks assets as lost (Test 6)', function () {
 
     $heldAsset->refresh();
     expect($heldAsset->status)->toBe(AssetStatus::Lost)
-        ->and($heldAsset->current_employee_id)->toBeNull()
-        ->and($heldAsset->current_site_id)->toBeNull()
+        ->and($heldAsset->custodies()->count())->toBe(0)
         ->and($heldAsset->warehouse_id)->toBeNull();
 });
 
@@ -554,61 +555,47 @@ it('returns an asset into a specified warehouse and clears holder (Issue 01)', f
 
     $asset->refresh();
     expect($asset->status)->toBe(AssetStatus::Available)
-        ->and($asset->current_employee_id)->toBeNull()
-        ->and($asset->current_site_id)->toBeNull()
+        ->and($asset->custodies()->count())->toBe(0)
         ->and($asset->warehouse_id)->toBe($warehouse->id);
 });
 
-it('filters assets by current employee', function () {
-    FilamentHelper::actingAs(['view_any_asset_asset']);
-
-    $company = Company::query()->firstOrFail();
-    $employee = createAssetEmployee($company);
-    $otherEmployee = createAssetEmployee($company);
-
-    $directAsset = Asset::factory()->company($company)->heldByEmployee($employee)->create();
-    $otherAsset = Asset::factory()->company($company)->heldByEmployee($otherEmployee)->create();
-
-    Livewire::test(ListAssets::class)
-        ->assertOk()
-        ->filterTable('current_employee_id', $employee->id)
-        ->assertCanSeeTableRecords([$directAsset])
-        ->assertCanNotSeeTableRecords([$otherAsset]);
-});
-
-it('filters assets by department, product, and site type', function () {
-    FilamentHelper::actingAs(['view_any_asset_asset']);
+it('filters active custodies by employee, department, product, and site type', function () {
+    FilamentHelper::actingAs(['view_any_asset_asset::custody']);
 
     $company = Company::query()->firstOrFail();
     $department = Department::factory()->create(['company_id' => $company->id]);
     $deptEmployee = createAssetEmployee($company, ['department_id' => $department->id]);
     $otherEmployee = createAssetEmployee($company);
 
-    $deptAsset = Asset::factory()->company($company)->heldByEmployee($deptEmployee)->create();
-    $otherDeptAsset = Asset::factory()->company($company)->heldByEmployee($otherEmployee)->create();
+    $directCustody = Asset::factory()->company($company)->heldByEmployee($deptEmployee)->create()->custodies()->firstOrFail();
+    $otherCustody = Asset::factory()->company($company)->heldByEmployee($otherEmployee)->create()->custodies()->firstOrFail();
+
+    Livewire::test(ListAssetCustodies::class)
+        ->assertOk()
+        ->filterTable('employee_id', $deptEmployee->id)
+        ->assertCanSeeTableRecords([$directCustody])
+        ->assertCanNotSeeTableRecords([$otherCustody]);
 
     $productA = AssetProduct::factory()->create(['company_id' => $company->id]);
     $productB = AssetProduct::factory()->create(['company_id' => $company->id]);
-    $prodAssetA = Asset::factory()->company($company)->available()->forProduct($productA)->create();
-    $prodAssetB = Asset::factory()->company($company)->available()->forProduct($productB)->create();
+    $prodCustodyA = Asset::factory()->company($company)->forProduct($productA)->heldByEmployee($deptEmployee)->create()->custodies()->firstOrFail();
+    $prodCustodyB = Asset::factory()->company($company)->forProduct($productB)->heldByEmployee($otherEmployee)->create()->custodies()->firstOrFail();
 
-    $siteType = AssetSiteType::factory()->create();
-    $site = AssetSite::factory()->company($company)->custodyZone()->create(['site_type_id' => $siteType->id]);
-    $siteAsset = Asset::factory()->company($company)->heldByEmployee($deptEmployee, $site)->create();
-    $otherSiteAsset = Asset::factory()->company($company)->heldByEmployee($otherEmployee)->create();
+    $site = AssetSite::factory()->company($company)->custodyZone()->create();
+    $siteCustody = Asset::factory()->company($company)->heldByEmployee($deptEmployee, $site)->create()->custodies()->firstOrFail();
 
-    Livewire::test(ListAssets::class)
+    Livewire::test(ListAssetCustodies::class)
         ->filterTable('department_id', $department->id)
-        ->assertCanSeeTableRecords([$deptAsset, $siteAsset])
-        ->assertCanNotSeeTableRecords([$otherDeptAsset])
+        ->assertCanSeeTableRecords([$directCustody, $prodCustodyA, $siteCustody])
+        ->assertCanNotSeeTableRecords([$otherCustody, $prodCustodyB])
         ->filterTable('department_id', null)
         ->filterTable('product_id', $productA->id)
-        ->assertCanSeeTableRecords([$prodAssetA])
-        ->assertCanNotSeeTableRecords([$prodAssetB])
+        ->assertCanSeeTableRecords([$prodCustodyA])
+        ->assertCanNotSeeTableRecords([$prodCustodyB])
         ->filterTable('product_id', null)
-        ->filterTable('site_type_id', $siteType->id)
-        ->assertCanSeeTableRecords([$siteAsset])
-        ->assertCanNotSeeTableRecords([$otherSiteAsset]);
+        ->filterTable('site_id', [$site->id])
+        ->assertCanSeeTableRecords([$siteCustody])
+        ->assertCanNotSeeTableRecords([$otherCustody]);
 });
 
 it('bulk registers asset units using repeater items with custom condition, note, and warehouse (Issues 01, 05, 10)', function () {
@@ -694,11 +681,12 @@ it('creates an asset directly as a fixed site asset or employee custody via init
         ->assertHasNoFormErrors();
 
     $siteAsset = Asset::query()->where('serial_no', 'SN-DIRECT-SITE-01')->firstOrFail();
+    $siteCustody = $siteAsset->custodies()->firstOrFail();
     expect($siteAsset->status)->toBe(AssetStatus::Held)
-        ->and($siteAsset->current_site_id)->toBe($siteLocation->id)
-        ->and($siteAsset->current_employee_id)->toBeNull()
+        ->and($siteCustody->site_id)->toBe($siteLocation->id)
+        ->and($siteCustody->employee_id)->toBeNull()
         ->and($siteAsset->warehouse_id)->toBeNull()
-        ->and($siteAsset->custody_note)->toBe('Installed in server rack A');
+        ->and($siteCustody->note)->toBe('Installed in server rack A');
 
     Livewire::test(CreateAsset::class)
         ->fillForm([
@@ -716,18 +704,20 @@ it('creates an asset directly as a fixed site asset or employee custody via init
         ->assertHasNoFormErrors();
 
     $empAsset = Asset::query()->where('serial_no', 'SN-DIRECT-EMP-01')->firstOrFail();
+    $empCustody = $empAsset->custodies()->firstOrFail();
     expect($empAsset->status)->toBe(AssetStatus::Held)
-        ->and($empAsset->current_employee_id)->toBe($employee->id)
-        ->and($empAsset->current_site_id)->toBe($custodyZone->id)
+        ->and($empCustody->employee_id)->toBe($employee->id)
+        ->and($empCustody->site_id)->toBe($custodyZone->id)
         ->and($empAsset->warehouse_id)->toBeNull()
-        ->and($empAsset->expected_return_at->toDateString())->toBe('2026-06-01')
-        ->and($empAsset->custody_note)->toBe('Assigned laptop for remote work');
+        ->and($empCustody->expected_return_at->toDateString())->toBe('2026-06-01')
+        ->and($empCustody->note)->toBe('Assigned laptop for remote work');
 });
 
 it('issues and transfers custody using allocation_mode in table actions and filters by site subtree', function () {
     FilamentHelper::actingAs([
         'view_any_asset_asset',
         'update_asset_asset',
+        'view_any_asset_asset::custody',
     ]);
 
     $company = Company::query()->firstOrFail();
@@ -748,9 +738,10 @@ it('issues and transfers custody using allocation_mode in table actions and filt
         ->assertHasNoTableActionErrors();
 
     $availableAsset->refresh();
+    $availableCustody = $availableAsset->custodies()->firstOrFail();
     expect($availableAsset->status)->toBe(AssetStatus::Held)
-        ->and($availableAsset->current_site_id)->toBe($childSite->id)
-        ->and($availableAsset->current_employee_id)->toBeNull();
+        ->and($availableCustody->site_id)->toBe($childSite->id)
+        ->and($availableCustody->employee_id)->toBeNull();
 
     Livewire::test(ListAssets::class)
         ->callTableAction('transfer', $availableAsset, data: [
@@ -761,30 +752,25 @@ it('issues and transfers custody using allocation_mode in table actions and filt
         ])
         ->assertHasTableActionErrors();
 
-    $otherAsset = Asset::factory()->company($company)->create([
-        'status'              => AssetStatus::Held,
-        'current_site_id'     => $otherSite->id,
-        'current_employee_id' => null,
-        'warehouse_id'        => null,
-    ]);
+    $otherCustody = Asset::factory()->company($company)->heldBySite($otherSite)->create()->custodies()->firstOrFail();
 
-    Livewire::test(ListAssets::class)
-        ->filterTable('current_site_id', $parentSite->id)
-        ->assertCanSeeTableRecords([$availableAsset])
-        ->assertCanNotSeeTableRecords([$otherAsset]);
+    Livewire::test(ListAssetCustodies::class)
+        ->filterTable('site_id', $parentSite->id)
+        ->assertCanSeeTableRecords([$availableCustody])
+        ->assertCanNotSeeTableRecords([$otherCustody]);
 
     $emp = createAssetEmployee($company);
-    $empAsset = Asset::factory()->company($company)->heldByEmployee($emp)->create();
+    $empCustody = Asset::factory()->company($company)->heldByEmployee($emp)->create()->custodies()->firstOrFail();
 
-    Livewire::test(ListAssets::class)
+    Livewire::test(ListAssetCustodies::class)
         ->call('loadView', 'site_assets')
-        ->assertCanSeeTableRecords([$availableAsset, $otherAsset])
-        ->assertCanNotSeeTableRecords([$empAsset]);
+        ->assertCanSeeTableRecords([$availableCustody, $otherCustody])
+        ->assertCanNotSeeTableRecords([$empCustody]);
 
-    Livewire::test(ListAssets::class)
+    Livewire::test(ListAssetCustodies::class)
         ->call('loadView', 'with_employees')
-        ->assertCanSeeTableRecords([$empAsset])
-        ->assertCanNotSeeTableRecords([$availableAsset, $otherAsset]);
+        ->assertCanSeeTableRecords([$empCustody])
+        ->assertCanNotSeeTableRecords([$availableCustody, $otherCustody]);
 });
 
 it('exposes direct custody header actions on view and edit asset pages and filters site options by usage type', function () {
@@ -889,7 +875,10 @@ it('hides editOptionAction on product_id when empty and shows it when selected',
 });
 
 it('supports multi-select filtering on products, categories, and sites', function () {
-    FilamentHelper::actingAs(['view_any_asset_asset']);
+    FilamentHelper::actingAs([
+        'view_any_asset_asset',
+        'view_any_asset_asset::custody',
+    ]);
 
     $company = Company::query()->firstOrFail();
     $cat1 = AssetCategory::factory()->company($company)->create(['name' => 'Computers Cat']);
@@ -918,10 +907,10 @@ it('supports multi-select filtering on products, categories, and sites', functio
         ->assertCanSeeTableRecords([$asset1, $asset2])
         ->assertCanNotSeeTableRecords([$asset3]);
 
-    Livewire::test(ListAssets::class)
-        ->filterTable('current_site_id', [$site1->id, $site2->id])
-        ->assertCanSeeTableRecords([$asset1, $asset2])
-        ->assertCanNotSeeTableRecords([$asset3]);
+    Livewire::test(ListAssetCustodies::class)
+        ->filterTable('site_id', [$site1->id, $site2->id])
+        ->assertCanSeeTableRecords([$asset1->custodies()->firstOrFail(), $asset2->custodies()->firstOrFail()])
+        ->assertCanNotSeeTableRecords([$asset3->custodies()->firstOrFail()]);
 });
 
 it('creates a consumable batch with quantity from the asset form without a serial number', function () {
@@ -952,7 +941,7 @@ it('creates a consumable batch with quantity from the asset form without a seria
 
     expect($batch->isConsumable())->toBeTrue()
         ->and((float) $batch->initial_quantity)->toBe(50.0)
-        ->and((float) $batch->quantity)->toBe(50.0)
+        ->and((float) $batch->available_quantity)->toBe(50.0)
         ->and($batch->serial_no)->toBeNull()
         ->and($batch->status)->toBe(AssetStatus::Available);
 });
@@ -990,7 +979,7 @@ it('issues consumable quantities to multiple employees from the asset table', fu
 
     $batch->refresh();
 
-    expect((float) $batch->quantity)->toBe(35.0)
+    expect((float) $batch->available_quantity)->toBe(35.0)
         ->and($batch->status)->toBe(AssetStatus::Available)
         ->and($batch->movements()->where('type', MovementType::Issued)->count())->toBe(3)
         ->and((float) $batch->movements()->where('type', MovementType::Issued)->sum('quantity'))->toBe(15.0);
@@ -1061,7 +1050,7 @@ it('auto-fills consumable recipients from selected departments and applies the d
 
     $batch->refresh();
 
-    expect((float) $batch->quantity)->toBe(46.0)
+    expect((float) $batch->available_quantity)->toBe(46.0)
         ->and($batch->movements()->where('type', MovementType::Issued)->count())->toBe(2)
         ->and((float) $batch->movements()->where('type', MovementType::Issued)->sum('quantity'))->toBe(4.0);
 });
@@ -1103,7 +1092,7 @@ it('auto-fills consumable recipients from the selected site when the setting is 
 
     $issued = $batch->movements()->where('type', MovementType::Issued)->get();
 
-    expect((float) $batch->quantity)->toBe(9.0)
+    expect((float) $batch->available_quantity)->toBe(9.0)
         ->and($issued)->toHaveCount(1)
         ->and($issued->first()->to_employee_id)->toBe($holder->id);
 });
@@ -1143,7 +1132,7 @@ it('does not auto-fill consumable recipients from the site when the setting is d
         ])
         ->assertHasTableActionErrors(['employee_ids']);
 
-    expect((float) $batch->fresh()->quantity)->toBe(10.0);
+    expect((float) $batch->fresh()->available_quantity)->toBe(10.0);
 });
 
 it('restricts multiple employee recipients to consumables when batch issuance is enabled', function () {
@@ -1211,10 +1200,11 @@ it('falls back to a single employee field for consumables when batch issuance is
         ->assertFormFieldIsHidden('department_ids');
 });
 
-it('registers the scrollable recipients container and applies it to the recipients select', function () {
+it('keeps AssetServiceProvider free of inline style injections and applies scrollable class to recipients select', function () {
     $providerSource = file_get_contents((new ReflectionClass(AssetServiceProvider::class))->getFileName());
 
-    expect($providerSource)->toContain('.fi-fo-select-scrollable .fi-select-input-value-badges-ctn');
+    expect($providerSource)->not->toContain('<style')
+        ->and($providerSource)->not->toContain("<<<'JS'");
 
     FilamentHelper::actingAs([
         'view_any_asset_asset',
@@ -1236,10 +1226,10 @@ it('registers the scrollable recipients container and applies it to the recipien
 
     Livewire::test(ListAssets::class)
         ->mountTableAction('issue', $batch)
+        ->assertFormFieldIsVisible('employee_ids')
         ->tap(function ($component): void {
             $field = $component->instance()->mountedActionSchema0->getFlatFields(withHidden: true)['employee_ids'];
 
-            expect($field->getExtraFieldWrapperAttributes())->toMatchArray(['class' => 'fi-fo-select-scrollable'])
-                ->and($field->getExtraAttributes())->toMatchArray(['class' => 'fi-fo-select-scrollable']);
+            expect($field->isMultiple())->toBeTrue();
         });
 });

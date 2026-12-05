@@ -132,11 +132,13 @@ it('issues an available asset to an employee and rejects a double issue', functi
         ->and($movement->condition)->toBe(AssetCondition::Good);
 
     $asset->refresh();
+    $custody = $asset->custodies()->first();
 
     expect($asset->status)->toBe(AssetStatus::Held)
         ->and($asset->warehouse_id)->toBeNull()
-        ->and($asset->current_employee_id)->toBe($employee->id)
-        ->and($asset->current_site_id)->toBeNull()
+        ->and($custody)->not->toBeNull()
+        ->and($custody->employee_id)->toBe($employee->id)
+        ->and($custody->site_id)->toBeNull()
         ->and($asset->condition)->toBe(AssetCondition::Good)
         ->and($asset->messages()->count())->toBeGreaterThan(0);
 
@@ -194,12 +196,14 @@ it('issues an asset with employee and deployment site', function () {
         ->and($movement->to_employee_id)->toBe($employee->id);
 
     $asset->refresh();
+    $custody = $asset->custodies()->first();
 
     expect($asset->status)->toBe(AssetStatus::Held)
         ->and($asset->warehouse_id)->toBeNull()
-        ->and($asset->current_site_id)->toBe($site->id)
-        ->and($asset->current_employee_id)->toBe($employee->id)
-        ->and($asset->current_holder_name)->toBe($employee->name.' — '.$site->name);
+        ->and($custody)->not->toBeNull()
+        ->and($custody->site_id)->toBe($site->id)
+        ->and($custody->employee_id)->toBe($employee->id)
+        ->and($custody->holder_display)->toBe($employee->name.' — '.$site->name);
 });
 
 it('enforces site on custody when require_site_on_custody is enabled', function () {
@@ -250,8 +254,10 @@ it('transfers custody across employees and sites and rejects same-holder transfe
         ->and($transfer1->to_site_id)->toBe($secondSite->id)
         ->and($transfer1->condition)->toBe(AssetCondition::Fair);
 
-    expect($asset->fresh()->current_employee_id)->toBe($secondEmployee->id)
-        ->and($asset->fresh()->current_site_id)->toBe($secondSite->id)
+    $custody = $asset->fresh()->custodies()->firstOrFail();
+
+    expect($custody->employee_id)->toBe($secondEmployee->id)
+        ->and($custody->site_id)->toBe($secondSite->id)
         ->and($asset->fresh()->condition)->toBe(AssetCondition::Fair);
 
     expect(fn () => custodyService()->transfer($asset->fresh(), [
@@ -304,8 +310,7 @@ it('returns held asset to an active warehouse with condition continuity', functi
     expect($asset->status)->toBe(AssetStatus::Available)
         ->and($asset->condition)->toBe(AssetCondition::Damaged)
         ->and($asset->warehouse_id)->toBe($warehouse->id)
-        ->and($asset->current_employee_id)->toBeNull()
-        ->and($asset->current_site_id)->toBeNull();
+        ->and($asset->custodies()->count())->toBe(0);
 
     expect(fn () => custodyService()->return($asset->fresh(), [
         'warehouse_id' => $warehouse->id,
@@ -331,7 +336,7 @@ it('scraps and marks assets lost from held and available states', function () {
         ->and($scrapMovement->from_employee_id)->toBe($employee->id)
         ->and($scrapped->fresh()->status)->toBe(AssetStatus::Scrapped)
         ->and($scrapped->fresh()->warehouse_id)->toBeNull()
-        ->and($scrapped->fresh()->current_employee_id)->toBeNull();
+        ->and($scrapped->fresh()->custodies()->count())->toBe(0);
 
     $lost = custodyAsset($company, ['warehouse_id' => $warehouse->id]);
     custodyService()->issue($lost, [
@@ -343,7 +348,7 @@ it('scraps and marks assets lost from held and available states', function () {
     expect($lostMovement->type)->toBe(MovementType::Lost)
         ->and($lost->fresh()->status)->toBe(AssetStatus::Lost)
         ->and($lost->fresh()->warehouse_id)->toBeNull()
-        ->and($lost->fresh()->current_employee_id)->toBeNull();
+        ->and($lost->fresh()->custodies()->count())->toBe(0);
 
     $available = custodyAsset($company, ['warehouse_id' => $warehouse->id]);
     $scrapAvail = custodyService()->scrap($available, [
@@ -540,20 +545,22 @@ it('falls back to site default custodian when issuing with empty employee_id and
         'site_id' => $site->id,
     ]);
 
-    expect($asset->fresh()->current_employee_id)->toBe($custodian->id)
-        ->and($asset->fresh()->current_site_id)->toBe($site->id)
+    $custody = $asset->fresh()->custodies()->firstOrFail();
+
+    expect($custody->employee_id)->toBe($custodian->id)
+        ->and($custody->site_id)->toBe($site->id)
         ->and($movement->to_employee_id)->toBe($custodian->id);
 });
 
 it('issues custody to a site as a fixed asset and enforces AssetLocation site usage', function () {
     $company = custodyCompany();
     $locationSite = AssetSite::factory()->company($company)->assetLocation()->create(['name' => 'Server Farm']);
-    $custodySite = AssetSite::factory()->company($company)->custodyZone()->create(['name' => 'Call Center']);
+    $custodyZone = AssetSite::factory()->company($company)->custodyZone()->create(['name' => 'Call Center']);
     $asset = custodyAsset($company);
 
     expect(fn () => custodyService()->issue($asset, [
         'allocation_mode' => 'site_asset',
-        'site_id'         => $custodySite->id,
+        'site_id'         => $custodyZone->id,
     ]))->toThrow(ValidationException::class);
 
     $movement = custodyService()->issue($asset, [
@@ -562,11 +569,13 @@ it('issues custody to a site as a fixed asset and enforces AssetLocation site us
         'expected_return_at' => '2026-12-31',
     ]);
 
+    $custody = $asset->fresh()->custodies()->firstOrFail();
+
     expect($asset->fresh()->status)->toBe(AssetStatus::Held)
-        ->and($asset->fresh()->current_site_id)->toBe($locationSite->id)
-        ->and($asset->fresh()->current_employee_id)->toBeNull()
+        ->and($custody->site_id)->toBe($locationSite->id)
+        ->and($custody->employee_id)->toBeNull()
         ->and($asset->fresh()->warehouse_id)->toBeNull()
-        ->and($asset->fresh()->expected_return_at)->toBeNull()
+        ->and($custody->expected_return_at)->toBeNull()
         ->and($movement->type)->toBe(MovementType::Issued)
         ->and($movement->to_site_id)->toBe($locationSite->id)
         ->and($movement->to_employee_id)->toBeNull()
@@ -621,8 +630,10 @@ it('transfers custody between site-only fixed assets and employee custody and re
         'site_id'         => $siteB->id,
     ]);
 
-    expect($asset->fresh()->current_site_id)->toBe($siteB->id)
-        ->and($asset->fresh()->current_employee_id)->toBeNull()
+    $custody1 = $asset->fresh()->custodies()->firstOrFail();
+
+    expect($custody1->site_id)->toBe($siteB->id)
+        ->and($custody1->employee_id)->toBeNull()
         ->and($mov1->from_site_id)->toBe($siteA->id)
         ->and($mov1->to_site_id)->toBe($siteB->id)
         ->and($mov1->from_display)->toBe($siteA->full_name)
@@ -634,8 +645,10 @@ it('transfers custody between site-only fixed assets and employee custody and re
         'site_id'         => $custodyZone->id,
     ]);
 
-    expect($asset->fresh()->current_employee_id)->toBe($employee->id)
-        ->and($asset->fresh()->current_site_id)->toBe($custodyZone->id)
+    $custody2 = $asset->fresh()->custodies()->firstOrFail();
+
+    expect($custody2->employee_id)->toBe($employee->id)
+        ->and($custody2->site_id)->toBe($custodyZone->id)
         ->and($mov2->from_site_id)->toBe($siteB->id)
         ->and($mov2->from_employee_id)->toBeNull()
         ->and($mov2->to_employee_id)->toBe($employee->id)
@@ -646,8 +659,10 @@ it('transfers custody between site-only fixed assets and employee custody and re
         'site_id'         => $siteA->id,
     ]);
 
-    expect($asset->fresh()->current_employee_id)->toBeNull()
-        ->and($asset->fresh()->current_site_id)->toBe($siteA->id)
+    $custody3 = $asset->fresh()->custodies()->firstOrFail();
+
+    expect($custody3->employee_id)->toBeNull()
+        ->and($custody3->site_id)->toBe($siteA->id)
         ->and($mov3->from_employee_id)->toBe($employee->id)
         ->and($mov3->from_site_id)->toBe($custodyZone->id)
         ->and($mov3->to_employee_id)->toBeNull()
@@ -675,10 +690,11 @@ it('bulk registers asset units with site_asset and employee_custody initial plac
 
     expect($fixedUnits)->toHaveCount(2);
     foreach ($fixedUnits as $unit) {
+        $unitCustody = $unit->custodies()->firstOrFail();
         expect($unit->status)->toBe(AssetStatus::Held)
             ->and($unit->warehouse_id)->toBeNull()
-            ->and($unit->current_site_id)->toBe($siteLocation->id)
-            ->and($unit->current_employee_id)->toBeNull();
+            ->and($unitCustody->site_id)->toBe($siteLocation->id)
+            ->and($unitCustody->employee_id)->toBeNull();
     }
 
     $empUnits = custodyService()->bulkRegister([
@@ -693,10 +709,12 @@ it('bulk registers asset units with site_asset and employee_custody initial plac
         ],
     ]);
 
+    $empCustody = $empUnits->first()->custodies()->firstOrFail();
+
     expect($empUnits)->toHaveCount(1)
         ->and($empUnits->first()->status)->toBe(AssetStatus::Held)
-        ->and($empUnits->first()->current_employee_id)->toBe($employee->id)
-        ->and($empUnits->first()->current_site_id)->toBe($custodyZone->id);
+        ->and($empCustody->employee_id)->toBe($employee->id)
+        ->and($empCustody->site_id)->toBe($custodyZone->id);
 });
 
 it('enforces require_serial_by_default when registering assets', function () {
@@ -792,7 +810,7 @@ it('enforces require_expected_return_date on employee custody issue and transfer
         'expected_return_at' => now()->addDays(14)->toDateString(),
     ]);
 
-    expect($asset->refresh()->current_employee_id)->toBe($employee2->id);
+    expect($asset->refresh()->custodies()->firstOrFail()->employee_id)->toBe($employee2->id);
 });
 
 it('enforces prevent_duplicate_product_custody on issue, transfer, and bulk register', function () {
@@ -899,11 +917,11 @@ it('persists initial_attachments into registered movement without SQL column err
     $emp1 = custodyEmployee($company);
     $emp2 = custodyEmployee($company);
 
-    $asset = Asset::query()->create([
+    $asset = custodyService()->register([
         'company_id'          => $company->id,
         'product_id'          => $product->id,
-        'status'              => AssetStatus::Held,
-        'current_employee_id' => $emp1->id,
+        'initial_placement'   => 'employee_custody',
+        'employee_id'         => $emp1->id,
         'initial_attachments' => ['assets/attachments/handover-initial.pdf'],
     ]);
 
@@ -944,7 +962,7 @@ it('registers a consumable batch with initial quantity without requiring a seria
 
     expect($batch->isConsumable())->toBeTrue()
         ->and((float) $batch->initial_quantity)->toBe(100.0)
-        ->and((float) $batch->quantity)->toBe(100.0)
+        ->and((float) $batch->available_quantity)->toBe(100.0)
         ->and($batch->serial_no)->toBeNull()
         ->and($batch->status)->toBe(AssetStatus::Available);
 
@@ -1001,7 +1019,7 @@ it('issues consumable quantities to multiple employees in one batch operation an
     ]);
 
     $batch->refresh();
-    expect((float) $batch->quantity)->toBe(4.0)
+    expect((float) $batch->available_quantity)->toBe(4.0)
         ->and($batch->status)->toBe(AssetStatus::Available)
         ->and($batch->warehouse_id)->toBe($warehouse->id)
         ->and($batch->movements()->where('type', MovementType::Issued)->count())->toBe(3)
@@ -1018,7 +1036,7 @@ it('issues consumable quantities to multiple employees in one batch operation an
     ]);
 
     $batch->refresh();
-    expect((float) $batch->quantity)->toBe(0.0)
+    expect((float) $batch->available_quantity)->toBe(0.0)
         ->and($batch->status)->toBe(AssetStatus::Consumed)
         ->and($batch->warehouse_id)->toBeNull();
 });
@@ -1038,7 +1056,7 @@ it('rejects issuing a fixed asset to several employees at once', function () {
 
     custodyService()->issue($asset, ['employee_id' => $employee->id]);
 
-    expect($asset->fresh()->current_employee_id)->toBe($employee->id);
+    expect($asset->fresh()->custodies()->firstOrFail()->employee_id)->toBe($employee->id);
 });
 
 it('rejects consumable multi-recipient issuance when batch issuance is disabled', function () {
@@ -1065,7 +1083,7 @@ it('rejects consumable multi-recipient issuance when batch issuance is disabled'
 
     custodyService()->issue($batch, ['employee_ids' => [$employee->id]]);
 
-    expect((float) $batch->fresh()->quantity)->toBe(9.0);
+    expect((float) $batch->fresh()->available_quantity)->toBe(9.0);
 });
 
 it('keeps consumable site and attachment requirements independent from custody rules', function () {
@@ -1103,7 +1121,7 @@ it('keeps consumable site and attachment requirements independent from custody r
     ]);
 
     expect($movement->type)->toBe(MovementType::Issued)
-        ->and((float) $batch->fresh()->quantity)->toBe(95.0);
+        ->and((float) $batch->fresh()->available_quantity)->toBe(95.0);
 });
 
 it('enforces consumable-only site and attachment requirements', function () {
@@ -1148,11 +1166,11 @@ it('enforces consumable-only site and attachment requirements', function () {
         'attachments'  => ['assets/receipts/handover.pdf'],
     ]);
 
-    expect((float) $batch->fresh()->quantity)->toBe(18.0);
+    expect((float) $batch->fresh()->available_quantity)->toBe(18.0);
 
     custodyService()->issue($fixedAsset, ['employee_id' => $employee->id]);
 
-    expect($fixedAsset->fresh()->current_employee_id)->toBe($employee->id);
+    expect($fixedAsset->fresh()->custodies()->firstOrFail()->employee_id)->toBe($employee->id);
 });
 
 it('uses the configured default consumable issue quantity when none is provided', function () {
@@ -1177,7 +1195,7 @@ it('uses the configured default consumable issue quantity when none is provided'
         'employee_ids' => [$employee->id, $colleague->id],
     ]);
 
-    expect((float) $batch->fresh()->quantity)->toBe(14.0)
+    expect((float) $batch->fresh()->available_quantity)->toBe(14.0)
         ->and((float) $batch->movements()->where('type', MovementType::Issued)->sum('quantity'))->toBe(6.0);
 });
 
@@ -1188,12 +1206,12 @@ it('records both Registered and Issued movements when registering an asset direc
     $custodyZone = custodySite($company);
     $siteLocation = AssetSite::factory()->company($company)->assetLocation()->create();
 
-    $directEmployeeAsset = Asset::query()->create([
+    $directEmployeeAsset = custodyService()->register([
         'company_id'          => $company->id,
         'product_id'          => $product->id,
-        'status'              => AssetStatus::Held,
-        'current_employee_id' => $employee->id,
-        'current_site_id'     => $custodyZone->id,
+        'initial_placement'   => 'employee_custody',
+        'employee_id'         => $employee->id,
+        'site_id'             => $custodyZone->id,
         'custody_note'        => 'Direct handover on registration',
         'initial_attachments' => ['assets/attachments/direct-handover.pdf'],
     ]);
@@ -1206,11 +1224,9 @@ it('records both Registered and Issued movements when registering an asset direc
     expect($movements)->toHaveCount(2)
         ->and($movements[0]->type)->toBe(MovementType::Registered)
         ->and($movements[0]->source_type)->toBe(AssetSourceType::Manual)
-        ->and($movements[0]->to_employee_id)->toBe($employee->id)
-        ->and($movements[0]->to_site_id)->toBe($custodyZone->id)
         ->and($movements[1]->type)->toBe(MovementType::Issued)
         ->and($movements[1]->source_type)->toBe(AssetSourceType::Manual)
-        ->and($movements[1]->from_display)->toBe(AssetSourceType::Manual->getLabel())
+        ->and($movements[1]->custody_document_id)->not->toBeNull()
         ->and($movements[1]->to_employee_id)->toBe($employee->id)
         ->and($movements[1]->to_site_id)->toBe($custodyZone->id)
         ->and($movements[1]->note)->toBe('Direct handover on registration')

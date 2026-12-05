@@ -123,13 +123,14 @@ it('shows currently deployed assets in SiteAssetsRelationManager', function () {
     $employee = createSiteEmployee($site->company);
 
     $deployedAsset = Asset::factory()->company($site->company)->heldByEmployee($employee, $site)->create();
+    $deployedCustody = $deployedAsset->custodies()->firstOrFail();
 
     Livewire::test(SiteAssetsRelationManager::class, [
         'ownerRecord' => $site,
         'pageClass'   => ViewAssetSite::class,
     ])
         ->assertOk()
-        ->assertCanSeeTableRecords([$deployedAsset]);
+        ->assertCanSeeTableRecords([$deployedCustody]);
 });
 
 it('blocks deleting a site referenced by assets through the table action', function () {
@@ -220,12 +221,12 @@ it('shows assets deployed across the entire subtree in SiteAssetsRelationManager
     $grandchildSite = AssetSite::factory()->withParent($childSite)->create();
     $employee = createSiteEmployee($parentSite->company);
 
-    $assetRoot = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $parentSite)->create();
-    $assetChild = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $childSite)->create();
-    $assetGrandchild = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $grandchildSite)->create();
+    $assetRoot = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $parentSite)->create()->custodies()->firstOrFail();
+    $assetChild = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $childSite)->create()->custodies()->firstOrFail();
+    $assetGrandchild = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $grandchildSite)->create()->custodies()->firstOrFail();
 
     $otherSite = AssetSite::factory()->company($parentSite->company)->custodyZone()->create();
-    $assetOther = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $otherSite)->create();
+    $assetOther = Asset::factory()->company($parentSite->company)->heldByEmployee($employee, $otherSite)->create()->custodies()->firstOrFail();
 
     Livewire::test(SiteAssetsRelationManager::class, [
         'ownerRecord' => $parentSite,
@@ -294,10 +295,10 @@ it('renders preset table views and filters correctly across a 3-level site tree 
 
     $employee = createSiteEmployee($company);
 
-    $assetRoot = Asset::factory()->company($company)->heldByEmployee($employee, $rootSite)->create();
-    $assetApt = Asset::factory()->company($company)->heldByEmployee($employee, $aptSite)->create();
-    $assetOffice = Asset::factory()->company($company)->heldByEmployee($employee, $officeSite)->create();
-    $assetOther = Asset::factory()->company($company)->heldByEmployee($employee, $otherSite)->create();
+    $assetRoot = Asset::factory()->company($company)->heldByEmployee($employee, $rootSite)->create()->custodies()->firstOrFail();
+    $assetApt = Asset::factory()->company($company)->heldByEmployee($employee, $aptSite)->create()->custodies()->firstOrFail();
+    $assetOffice = Asset::factory()->company($company)->heldByEmployee($employee, $officeSite)->create()->custodies()->firstOrFail();
+    $assetOther = Asset::factory()->company($company)->heldByEmployee($employee, $otherSite)->create()->custodies()->firstOrFail();
 
     $test = Livewire::test(SiteAssetsRelationManager::class, [
         'ownerRecord' => $rootSite,
@@ -330,7 +331,7 @@ it('renders preset table views and filters correctly across a 3-level site tree 
         ->assertCanNotSeeTableRecords([$assetRoot, $assetOther]);
 
     $test->call('loadView', 'all')
-        ->filterTable('current_site_id', $aptSite->id)
+        ->filterTable('site_id', $aptSite->id)
         ->assertCanSeeTableRecords([$assetApt, $assetOffice])
         ->assertCanNotSeeTableRecords([$assetRoot, $assetOther]);
 });

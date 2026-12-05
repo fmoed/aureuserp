@@ -2,10 +2,14 @@
 
 require_once __DIR__.'/../../../support/tests/Helpers/TestBootstrapHelper.php';
 
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetSourceType;
 use Webkul\Asset\Enums\AssetStatus;
+use Webkul\Asset\Enums\AssetTrackingMode;
+use Webkul\Asset\Enums\CustodyDocumentStatus;
+use Webkul\Asset\Enums\CustodyDocumentType;
 use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Settings\AssetSettings;
 
@@ -62,6 +66,10 @@ it('resolves the company asset settings defaults', function () {
         ->and($settings->require_attachments_on_termination)->toBeFalse()
         ->and($settings->restrict_termination_to_managers)->toBeFalse()
         ->and($settings->termination_approval_cost_threshold)->toBeNull()
+        ->and($settings->custody_document_prefix)->toBe('CUS-')
+        ->and($settings->custody_document_padding)->toBe(5)
+        ->and($settings->custody_receipt_terms)->toBeNull()
+        ->and($settings->capitalization_threshold)->toBeNull()
         ->and(AssetSettings::group())->toBe('assets');
 });
 
@@ -77,18 +85,29 @@ it('resolves the dedicated consumables issuance settings defaults', function () 
 
 it('provides concise parenthesis-free labels for AssetProductType and Consumed status across locales', function () {
     app()->setLocale('ar');
-    expect(AssetProductType::Asset->getLabel())->toBe('أصل')
-        ->and(AssetProductType::Consumable->getLabel())->toBe('مستهلكات')
+    expect(AssetProductType::Asset->getLabel())->toBe('أصل مستديم')
+        ->and(AssetProductType::Consumable->getLabel())->toBe('صنف مستهلك')
         ->and(AssetStatus::Consumed->getLabel())->toBe('مصروف بالكامل');
 
     app()->setLocale('en');
-    expect(AssetProductType::Asset->getLabel())->toBe('Asset')
+    expect(AssetProductType::Asset->getLabel())->toBe('Durable Asset')
         ->and(AssetProductType::Consumable->getLabel())->toBe('Consumable')
         ->and(AssetStatus::Consumed->getLabel())->toBe('Consumed');
 
     foreach (['ar', 'en', 'es', 'fr', 'pt_BR'] as $locale) {
         app()->setLocale($locale);
         expect(AssetProductType::Asset->getLabel())->not->toContain('(')
-            ->and(AssetProductType::Consumable->getLabel())->not->toContain('(');
+            ->and(AssetProductType::Consumable->getLabel())->not->toContain('(')
+            ->and(AssetTrackingMode::Unit->getLabel())->not->toBeEmpty()
+            ->and(AssetTrackingMode::Quantity->getLabel())->not->toBeEmpty()
+            ->and(CustodyDocumentType::Issue->getLabel())->not->toBeEmpty()
+            ->and(CustodyDocumentType::Return->getLabel())->not->toBeEmpty()
+            ->and(CustodyDocumentType::Transfer->getLabel())->not->toBeEmpty()
+            ->and(CustodyDocumentType::WriteOff->getLabel())->not->toBeEmpty()
+            ->and(CustodyDocumentStatus::Draft->getLabel())->not->toBeEmpty()
+            ->and(CustodyDocumentStatus::Confirmed->getLabel())->not->toBeEmpty()
+            ->and(CustodyDocumentStatus::Cancelled->getLabel())->not->toBeEmpty()
+            ->and(AssetAccountingTreatment::Capitalized->getLabel())->not->toBeEmpty()
+            ->and(AssetAccountingTreatment::Expensed->getLabel())->not->toBeEmpty();
     }
 });
