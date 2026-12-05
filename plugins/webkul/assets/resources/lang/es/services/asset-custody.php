@@ -33,6 +33,8 @@ return [
     'tag-required'                             => 'Se requiere una etiqueta de activo porque la generación automática está desactivada.',
     'tag-already-exists'                       => 'La etiqueta de activo ya ha sido tomada.',
     'serial-already-exists'                    => 'El número de serie ya ha sido tomado.',
+    'serial-cross-already-exists'              => 'Este valor ya se utiliza como número de serie principal o secundario de otro activo.',
+    'serials-must-differ'                      => 'El número de serie secundario debe ser diferente del número de serie principal.',
     'bulk-name-required'                       => 'Se requiere un nombre de activo cuando no se selecciona un producto.',
     'bulk-empty'                               => 'Se requiere al menos una unidad.',
     'bulk-too-many'                            => 'Se pueden registrar como máximo 200 unidades a la vez.',
@@ -40,16 +42,22 @@ return [
     'bulk-tag-required'                        => 'Cada unidad requiere una etiqueta de activo explícita porque la generación automática está desactivada. Faltan: :values.',
     'bulk-duplicate-in-batch'                  => 'Valores duplicados en el lote: :values.',
     'bulk-duplicate-in-database'               => 'Estos valores ya existen, incluidos los activos archivados: :values.',
+    'bulk-unit-only'                           => 'El registro masivo de unidades solo está disponible para activos duraderos con seguimiento individual. Los activos por cantidad y consumibles deben registrarse por lotes desde el formulario de activo.',
     'quantity-must-be-positive'                => 'La cantidad debe ser mayor que cero.',
+    'quantity-must-be-non-negative'            => 'La cantidad no debe ser negativa.',
     'insufficient-consumable-quantity'         => 'La cantidad solicitada (:requested) supera el saldo disponible (:available).',
     'single-employee-only-for-assets'          => 'Los activos fijos solo pueden entregarse a un único empleado.',
     'batch-issue-disabled'                     => 'La entrega por lotes de consumibles está deshabilitada. Seleccione un solo empleado.',
-
-    'chatter' => [
+    'chatter'                                  => [
         'issued'      => 'Activo entregado a :holder.',
         'transferred' => 'Custodia transferida a :holder.',
         'returned'    => 'Activo devuelto con condición :condition.',
         'scrapped'    => 'Activo marcado como desechado.',
         'lost'        => 'Activo marcado como perdido.',
     ],
+    'holder-required'            => 'An employee or site is required for this custody.',
+    'ambiguous-custody-holder'   => 'Multiple active custodies exist for this asset; please perform the action on the specific active custody record.',
+    'document-lines-required'    => 'At least one asset line is required on a custody document.',
+    'document-already-processed' => 'This custody document has already been processed.',
+    'document-immutable'         => 'Confirmed or cancelled custody documents cannot be modified or deleted.',
 ];

@@ -1,13 +1,11 @@
 <?php
 
 return [
-    'title' => 'Configurações de Ativos',
-
+    'title'      => 'Configurações de Ativos',
     'navigation' => [
         'title' => 'Ativos e etiquetagem',
         'group' => 'Ativos',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -53,6 +51,10 @@ return [
             'require-attachments-on-termination'      => 'Exigir Anexos na Baixa do Ativo',
             'restrict-termination-to-managers'        => 'Restringir Baixa aos Gerentes',
             'termination-approval-cost-threshold'     => 'Limite de Custo para Aprovação de Baixa',
+            'capitalization-threshold'                => 'Limite de Capitalização',
+            'custody-document-prefix'                 => 'Custody Document Prefix',
+            'custody-document-padding'                => 'Custody Document Number Padding',
+            'custody-receipt-terms'                   => 'Printed Custody Receipt Terms',
         ],
         'helpers' => [
             'tag-prefix'                              => 'Prefixo usado na geração automática de etiquetas (ex. AST-).',
@@ -79,9 +81,9 @@ return [
             'require-attachments-on-termination'      => 'Exigir documentação oficial ao sucatear ou registrar perda do ativo.',
             'restrict-termination-to-managers'        => 'Exigir permissões de gerente (Grupo ou Global) para sucatear ou marcar como perdido.',
             'termination-approval-cost-threshold'     => 'Ativos com custo inferior a este limite podem ser sucateados sem aprovação de gerente. Deixe em branco para todos os valores.',
+            'capitalization-threshold'                => 'Custo mínimo de aquisição para classificar automaticamente ativos duráveis como ativos imobilizados capitalizados. Deixe em branco para desativar.',
         ],
     ],
-
     'warnings' => [
         'site-assets-held' => 'Não é possível desativar ativos de local enquanto houver ativos alocados em locais fixos.',
     ],

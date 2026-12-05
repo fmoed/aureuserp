@@ -6,24 +6,27 @@ use BackedEnum;
 use Filament\Actions\ExportAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
-use Filament\Forms\Components\FileUpload;
 use Filament\Infolists\Components\TextEntry;
+use Filament\Infolists\Components\ViewEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
 use Filament\Tables\Columns\Summarizers\Sum;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Enums\PaginationMode;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetSourceType;
 use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Filament\Exports\AssetMovementExporter;
 use Webkul\Asset\Filament\Resources\AssetMovementResource\Pages\ListAssetMovements;
+use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetCategory;
 use Webkul\Asset\Models\AssetMovement;
 use Webkul\Asset\Models\AssetSite;
@@ -35,7 +38,7 @@ class AssetMovementResource extends Resource
 
     protected static ?string $slug = 'assets/movements';
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 3;
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-arrows-right-left';
 
@@ -63,6 +66,7 @@ class AssetMovementResource extends Resource
     {
         return parent::getEloquentQuery()->with([
             'asset.product',
+            'custodyDocument',
             'fromWarehouse',
             'fromEmployee',
             'fromSite',
@@ -76,15 +80,23 @@ class AssetMovementResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('occurred_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
+            ->paginationMode(PaginationMode::Simple)
             ->columns([
                 TextColumn::make('occurred_at')
                     ->label(__('assets::filament/resources/asset-movement.table.columns.occurred-at'))
                     ->dateTime()
                     ->sortable(),
+
+                TextColumn::make('custodyDocument.number')
+                    ->label(__('assets::filament/resources/custody-document.table.columns.number'))
+                    ->placeholder('—')
+                    ->searchable()
+                    ->url(fn (AssetMovement $record): ?string => $record->custody_document_id
+                        ? CustodyDocumentResource::getUrl('view', ['record' => $record->custody_document_id])
+                        : null),
 
                 TextColumn::make('asset.asset_tag')
                     ->label(__('assets::filament/resources/asset-movement.table.columns.asset-tag'))
@@ -107,7 +119,7 @@ class AssetMovementResource extends Resource
 
                 TextColumn::make('quantity')
                     ->label(__('assets::filament/resources/asset-movement.table.columns.quantity'))
-                    ->numeric(decimalPlaces: 0)
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
                     ->sortable()
                     ->summarize(Sum::make()),
 
@@ -198,7 +210,6 @@ class AssetMovementResource extends Resource
                     ->label(__('assets::filament/resources/asset-movement.table.filters.product'))
                     ->relationship('asset.product', 'name')
                     ->searchable()
-                    ->preload()
                     ->multiple(),
 
                 SelectFilter::make('asset_id')
@@ -294,8 +305,8 @@ class AssetMovementResource extends Resource
                     ])
                     ->query(function (Builder $query, array $data): Builder {
                         return $query
-                            ->when($data['from'] ?? null, fn (Builder $q, $date) => $q->whereDate('occurred_at', '>=', $date))
-                            ->when($data['until'] ?? null, fn (Builder $q, $date) => $q->whereDate('occurred_at', '<=', $date));
+                            ->when($data['from'] ?? null, fn (Builder $q, $date) => $q->where('occurred_at', '>=', Carbon::parse($date)->startOfDay()))
+                            ->when($data['until'] ?? null, fn (Builder $q, $date) => $q->where('occurred_at', '<=', Carbon::parse($date)->endOfDay()));
                     }),
             ])
             ->recordActions([
@@ -304,7 +315,7 @@ class AssetMovementResource extends Resource
                     ->schema(static::movementModalSchema(includeAsset: true)),
             ])
             ->toolbarActions([
-                AssetMovementExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset-movement.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetMovementExporter::class)
@@ -313,7 +324,7 @@ class AssetMovementResource extends Resource
                     ->chunkSize(250)
                     ->visible(fn (): bool => static::canViewAny())
                     ->authorize(fn (): bool => static::canViewAny())
-                    ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetMovementExporter::applyExportOptions($query, $options))),
+                    ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetMovementExporter::applyExportOptions($query, $options)),
             ]);
     }
 
@@ -344,7 +355,7 @@ class AssetMovementResource extends Resource
 
                     TextEntry::make('quantity')
                         ->label(__('assets::filament/resources/asset-movement.table.columns.quantity'))
-                        ->numeric(decimalPlaces: 0),
+                        ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state)),
 
                     TextEntry::make('source_type')
                         ->label(__('assets::filament/resources/asset-movement.table.columns.source-type'))
@@ -386,15 +397,9 @@ class AssetMovementResource extends Resource
             Section::make(__('assets::filament/resources/asset-movement.infolist.sections.attachments'))
                 ->visible(fn (AssetMovement $record): bool => ! empty($record->attachments))
                 ->schema([
-                    FileUpload::make('attachments')
-                        ->label(__('assets::filament/resources/asset-movement.table.columns.attachments'))
-                        ->disk('public')
-                        ->multiple()
-                        ->disabled()
-                        ->dehydrated(false)
-                        ->downloadable()
-                        ->openable()
-                        ->previewable()
+                    ViewEntry::make('attachments')
+                        ->hiddenLabel()
+                        ->view('assets::filament.infolists.components.private-attachments', ['attachmentType' => 'movement'])
                         ->columnSpanFull(),
                 ]),
         ];

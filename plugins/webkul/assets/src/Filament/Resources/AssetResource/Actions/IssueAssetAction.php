@@ -31,16 +31,21 @@ class IssueAssetAction
             ->color('success')
             ->visible(fn (Asset $record): bool => ! $record->trashed()
                 && $record->status === AssetStatus::Available
+                && (float) $record->available_quantity > 0
                 && (bool) auth()->user()?->can('issue', $record))
             ->authorize(fn (Asset $record): bool => (bool) auth()->user()?->can('issue', $record))
             ->modalHeading(__('assets::filament/resources/asset.actions.issue.modal.heading'))
-            ->modalDescription(fn (Asset $record): string => $record->isConsumable()
-                ? __('assets::filament/resources/asset.actions.issue.modal.consumable-description', ['quantity' => (float) $record->quantity])
+            ->modalDescription(fn (Asset $record): string => $record->isQuantityTracked()
+                ? __('assets::filament/resources/asset.actions.issue.modal.consumable-description', ['quantity' => Asset::formatQuantity($record->available_quantity)])
                 : __('assets::filament/resources/asset.actions.issue.modal.description'))
             ->modalSubmitActionLabel(__('assets::filament/resources/asset.actions.issue.modal.submit'))
             ->schema([
                 Hidden::make('selected_consumable')
                     ->default(fn (Asset $record): bool => $record->isConsumable())
+                    ->dehydrated(false),
+
+                Hidden::make('selected_quantity_tracked')
+                    ->default(fn (Asset $record): bool => $record->isQuantityTracked())
                     ->dehydrated(false),
 
                 ...static::getHolderFields('issue'),
@@ -56,12 +61,14 @@ class IssueAssetAction
                     ->label(__('assets::filament/resources/asset.actions.issue.fields.quantity'))
                     ->helperText(__('assets::filament/resources/asset.actions.issue.fields.quantity-help'))
                     ->numeric()
-                    ->default(fn (): int => max(1, (int) (app(AssetSettings::class)->default_consumable_issue_quantity ?? 1)))
+                    ->default(fn (Asset $record): int => $record->isConsumable()
+                        ? max(1, (int) (app(AssetSettings::class)->default_consumable_issue_quantity ?? 1))
+                        : 1)
                     ->minValue(0.01)
-                    ->maxValue(fn (Asset $record): float => (float) $record->quantity)
+                    ->maxValue(fn (Asset $record): float => (float) $record->available_quantity)
                     ->live()
-                    ->visible(fn (Get $get): bool => (bool) $get('selected_consumable'))
-                    ->required(fn (Get $get): bool => (bool) $get('selected_consumable')),
+                    ->visible(fn (Get $get): bool => (bool) $get('selected_quantity_tracked'))
+                    ->required(fn (Get $get): bool => (bool) $get('selected_quantity_tracked')),
 
                 DateTimePicker::make('issued_at')
                     ->label(__('assets::filament/resources/asset.actions.issue.fields.issued-at'))

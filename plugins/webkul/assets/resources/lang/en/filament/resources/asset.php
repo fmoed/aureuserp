@@ -3,11 +3,9 @@
 return [
     'title'        => 'Company Asset',
     'plural-title' => 'Company Assets',
-
-    'navigation' => [
+    'navigation'   => [
         'title' => 'Assets',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -22,10 +20,13 @@ return [
                     'asset-tag-help'             => 'Unique identifier code for the asset.',
                     'asset-tag-auto-placeholder' => 'AST-XXXXX (Auto-generated)',
                     'serial-no'                  => 'Serial Number',
+                    'secondary-serial-no'        => 'Secondary Serial No (IMEI / MAC)',
                     'model'                      => 'Model',
                     'category'                   => 'Category',
                     'condition'                  => 'Condition',
                     'cost'                       => 'Cost',
+                    'accounting-treatment'       => 'Accounting Treatment',
+                    'accounting-treatment-help'  => 'Capitalized assets belong to the fixed asset register; expensed assets are tracked for custody and count only.',
                     'purchase-date'              => 'Purchase Date',
                     'warranty-until'             => 'Warranty Until',
                     'warehouse'                  => 'Warehouse',
@@ -36,12 +37,11 @@ return [
                         'site-asset'       => 'Fixed Site Asset',
                         'employee-custody' => 'Employee Custody',
                     ],
-                    'current-site'               => 'Site',
-                    'current-employee'           => 'Employee',
-                    'note'                       => 'Notes',
+                    'current-site'     => 'Site',
+                    'current-employee' => 'Employee',
+                    'note'             => 'Notes',
                 ],
             ],
-
             'settings' => [
                 'title'  => 'Settings',
                 'fields' => [
@@ -50,30 +50,30 @@ return [
             ],
         ],
     ],
-
     'table' => [
         'columns' => [
-            'asset-tag'        => 'Asset Tag',
-            'name'             => 'Asset Name',
-            'product'          => 'Product',
-            'product-type'     => 'Product Type',
-            'quantity'         => 'Quantity',
-            'model'            => 'Model',
-            'serial-no'        => 'Serial No.',
-            'category'         => 'Category',
-            'status'           => 'Status',
-            'condition'        => 'Condition',
-            'holder'           => 'Current Custody',
-            'warehouse'        => 'Warehouse',
-            'current-employee' => 'Current Employee',
-            'current-site'     => 'Current Site',
-            'cost'             => 'Cost',
-            'company'          => 'Company',
-            'deleted-at'       => 'Archived At',
-            'created-at'       => 'Created At',
-            'updated-at'       => 'Updated At',
+            'asset-tag'            => 'Asset Tag',
+            'name'                 => 'Asset Name',
+            'product'              => 'Product',
+            'product-type'         => 'Product Type',
+            'tracking-mode'        => 'Tracking Mode',
+            'accounting-treatment' => 'Accounting Treatment',
+            'quantity'             => 'Quantity',
+            'model'                => 'Model',
+            'serial-no'            => 'Serial No.',
+            'category'             => 'Category',
+            'status'               => 'Status',
+            'condition'            => 'Condition',
+            'holder'               => 'Current Custody',
+            'warehouse'            => 'Warehouse',
+            'current-employee'     => 'Current Employee',
+            'current-site'         => 'Current Site',
+            'cost'                 => 'Cost',
+            'company'              => 'Company',
+            'deleted-at'           => 'Archived At',
+            'created-at'           => 'Created At',
+            'updated-at'           => 'Updated At',
         ],
-
         'groups' => [
             'product'          => 'Product / Model',
             'category'         => 'Category',
@@ -83,23 +83,23 @@ return [
             'current-employee' => 'Current Employee',
             'current-site'     => 'Current Site',
         ],
-
         'filters' => [
-            'status'              => 'Status',
-            'condition'           => 'Condition',
-            'category'            => 'Category',
-            'current-holder-type' => 'Custody Type',
-            'current-employee'    => 'Current Employee',
-            'department'          => 'Department',
-            'warehouse'           => 'Warehouse',
-            'current-site'        => 'Current Site',
-            'site-usage-type'     => 'Site Usage',
-            'site-type'           => 'Site Type',
-            'product'             => 'Product',
-            'product-type'        => 'Product Type',
-            'company'             => 'Company',
+            'status'               => 'Status',
+            'condition'            => 'Condition',
+            'category'             => 'Category',
+            'current-holder-type'  => 'Custody Type',
+            'current-employee'     => 'Current Employee',
+            'department'           => 'Department',
+            'warehouse'            => 'Warehouse',
+            'current-site'         => 'Current Site',
+            'site-usage-type'      => 'Site Usage',
+            'site-type'            => 'Site Type',
+            'product'              => 'Product',
+            'product-type'         => 'Product Type',
+            'tracking-mode'        => 'Tracking Mode',
+            'accounting-treatment' => 'Accounting Treatment',
+            'company'              => 'Company',
         ],
-
         'actions' => [
             'edit' => [
                 'notification' => [
@@ -115,26 +115,35 @@ return [
                 ],
             ],
         ],
-
         'toolbar-actions' => [
             'export' => [
                 'label' => 'Export',
             ],
         ],
     ],
-
     'actions' => [
+        'print-labels' => [
+            'label'         => 'Print Labels',
+            'bulk-label'    => 'Print Selected Labels',
+            'modal-heading' => 'Print Barcode Labels',
+            'submit'        => 'Download PDF Labels',
+            'fields'        => [
+                'copies'      => 'Number of Labels',
+                'copies-help' => 'Total barcode sticker copies to print on A4 sheets.',
+            ],
+        ],
         'issue' => [
             'label' => 'Issue Custody',
             'modal' => [
-                'heading'                => 'Issue Asset Custody',
-                'description'            => 'Assign this asset to an employee or site.',
-                'consumable-description' => 'Available balance: :quantity units. Quantities are deducted from this batch on issue.',
-                'submit'                 => 'Issue Custody',
+                'heading'                    => 'Issue Asset Custody',
+                'description'                => 'Assign this asset to an employee or site.',
+                'consumable-description'     => 'Available balance: :quantity units. Quantities are deducted from this batch on issue.',
+                'quantity-asset-description' => 'Available balance: :quantity units. Issued quantities remain tracked under returnable custody.',
+                'submit'                     => 'Issue Custody',
             ],
             'fields' => [
-                'allocation-mode'    => 'Allocation Mode',
-                'allocation-modes'   => [
+                'allocation-mode'  => 'Allocation Mode',
+                'allocation-modes' => [
                     'employee-custody' => 'Employee Custody',
                     'site-asset'       => 'Fixed Site Asset',
                 ],
@@ -159,7 +168,6 @@ return [
                 'body'  => 'Asset custody has been issued successfully.',
             ],
         ],
-
         'transfer' => [
             'label' => 'Transfer Custody',
             'modal' => [
@@ -167,9 +175,15 @@ return [
                 'description' => 'Transfer this asset to a new employee or site.',
                 'submit'      => 'Transfer Custody',
             ],
+            'sections' => [
+                'assignment' => 'Custody Assignment',
+                'handover'   => 'Handover Documentation',
+            ],
             'fields' => [
-                'allocation-mode'    => 'Allocation Mode',
-                'allocation-modes'   => [
+                'quantity'         => 'Quantity to Transfer',
+                'quantity-help'    => 'Transfer partial or full quantity from this custody record.',
+                'allocation-mode'  => 'Allocation Mode',
+                'allocation-modes' => [
                     'employee-custody' => 'Employee Custody',
                     'site-asset'       => 'Fixed Site Asset',
                 ],
@@ -190,7 +204,6 @@ return [
                 'body'  => 'Asset custody has been transferred successfully.',
             ],
         ],
-
         'return' => [
             'label' => 'Return Asset',
             'modal' => [
@@ -199,6 +212,8 @@ return [
                 'submit'      => 'Confirm Return',
             ],
             'fields' => [
+                'quantity'           => 'Quantity to Return',
+                'quantity-help'      => 'Return partial or full quantity back to the warehouse.',
                 'condition-in'       => 'Condition upon Return',
                 'ended-at'           => 'Return Date & Time',
                 'warehouse'          => 'Receiving Warehouse',
@@ -210,7 +225,6 @@ return [
                 'body'  => 'The asset has been returned to available inventory.',
             ],
         ],
-
         'scrap' => [
             'label' => 'Scrap Asset',
             'modal' => [
@@ -219,16 +233,17 @@ return [
                 'submit'      => 'Confirm Scrap',
             ],
             'fields' => [
-                'ended-at'    => 'Scrap Date & Time',
-                'note'        => 'Scrap Reason / Note',
-                'attachments' => 'Scrap Attachments',
+                'quantity'      => 'Quantity to Scrap',
+                'quantity-help' => 'Specify how many units to mark as scrapped.',
+                'ended-at'      => 'Scrap Date & Time',
+                'note'          => 'Scrap Reason / Note',
+                'attachments'   => 'Scrap Attachments',
             ],
             'notification' => [
                 'title' => 'Asset Scrapped',
                 'body'  => 'The asset has been marked as scrapped.',
             ],
         ],
-
         'mark-lost' => [
             'label' => 'Mark Lost',
             'modal' => [
@@ -237,16 +252,17 @@ return [
                 'submit'      => 'Confirm Lost',
             ],
             'fields' => [
-                'ended-at'    => 'Reported Date & Time',
-                'note'        => 'Incident / Investigation Note',
-                'attachments' => 'Report Attachments',
+                'quantity'      => 'Lost Quantity',
+                'quantity-help' => 'Specify how many units to mark as lost.',
+                'ended-at'      => 'Reported Date & Time',
+                'note'          => 'Incident / Investigation Note',
+                'attachments'   => 'Report Attachments',
             ],
             'notification' => [
                 'title' => 'Asset Marked Lost',
                 'body'  => 'The asset has been marked as lost.',
             ],
         ],
-
         'bulk-register' => [
             'label' => 'Bulk Register Units',
             'modal' => [
@@ -260,42 +276,45 @@ return [
                 'preview' => 'Validation Preview',
             ],
             'fields' => [
-                'company'             => 'Company',
-                'product'             => 'Product / Model',
-                'name'                => 'Asset Name',
-                'model'               => 'Model',
-                'category'            => 'Category',
-                'condition'           => 'Initial Condition',
-                'cost'                => 'Unit Cost',
-                'purchase-date'       => 'Purchase Date',
-                'warranty-until'      => 'Warranty Until',
-                'warehouse'           => 'Warehouse',
-                'warehouse-help'      => 'Inventory warehouse where the registered available assets are stored.',
-                'initial-placement'   => 'Initial Placement',
-                'placements'          => [
+                'company'                   => 'Company',
+                'product'                   => 'Product / Model',
+                'name'                      => 'Asset Name',
+                'model'                     => 'Model',
+                'category'                  => 'Category',
+                'condition'                 => 'Initial Condition',
+                'cost'                      => 'Unit Cost',
+                'purchase-date'             => 'Purchase Date',
+                'warranty-until'            => 'Warranty Until',
+                'accounting-treatment'      => 'Accounting Treatment',
+                'accounting-treatment-help' => 'Leave empty to resolve automatically from the product default and capitalization threshold.',
+                'accounting-treatment-auto' => 'Auto (Product / Threshold)',
+                'warehouse'                 => 'Warehouse',
+                'warehouse-help'            => 'Inventory warehouse where the registered available assets are stored.',
+                'initial-placement'         => 'Initial Placement',
+                'placements'                => [
                     'warehouse'        => 'Inventory Warehouse',
                     'site-asset'       => 'Fixed Site Asset',
                     'employee-custody' => 'Employee Custody',
                 ],
-                'site'                => 'Site',
-                'employee'            => 'Employee',
-                'attachments'         => 'Handover Attachments',
-                'note'                => 'Batch Note',
-                'tracking-mode'       => 'Tracking Mode',
-                'modes'               => [
-                    'with-serials'    => 'Serialized Units (Tracked by Serial Number)',
-                    'without-serials' => 'Un-numbered Units (Office chairs, tools, bulk items)',
+                'site'          => 'Site',
+                'employee'      => 'Employee',
+                'attachments'   => 'Handover Attachments',
+                'note'          => 'Batch Note',
+                'tracking-mode' => 'Tracking Mode',
+                'modes'         => [
+                    'with-serials'    => 'Serialized Units',
+                    'without-serials' => 'Un-numbered Units',
                 ],
-                'serials-raw'         => 'Serials List (one per line or comma-separated)',
-                'serials-raw-help'    => 'Paste serials. Format: SERIAL_NO or TAG,SERIAL_NO per line.',
-                'parse-to-table'      => 'Parse into Table',
-                'items'               => 'Unit Entries',
-                'serial-no'           => 'Serial Number',
-                'asset-tag'           => 'Asset Tag',
-                'quantity'            => 'Quantity to Generate',
-                'tags-raw'            => 'Asset Tags (one per line)',
-                'tags-raw-help'       => 'Pre-printed asset tags for un-numbered items.',
-                'unit-note'           => 'Unit Note',
+                'serials-raw'      => 'Serials List (one per line or comma-separated)',
+                'serials-raw-help' => 'Paste serials. Format: SERIAL_NO or TAG,SERIAL_NO per line.',
+                'parse-to-table'   => 'Parse into Table',
+                'items'            => 'Unit Entries',
+                'serial-no'        => 'Serial Number',
+                'asset-tag'        => 'Asset Tag',
+                'quantity'         => 'Quantity to Generate',
+                'tags-raw'         => 'Asset Tags (one per line)',
+                'tags-raw-help'    => 'Pre-printed asset tags for un-numbered items.',
+                'unit-note'        => 'Unit Note',
             ],
             'preview' => [
                 'valid'      => ':count Valid Units',
@@ -308,23 +327,23 @@ return [
             ],
         ],
     ],
-
     'infolist' => [
         'sections' => [
             'identity' => [
                 'title'   => 'Asset Identity',
                 'entries' => [
-                    'asset-tag' => 'Asset Tag',
-                    'name'      => 'Asset Name',
-                    'product'   => 'Product',
-                    'model'     => 'Model',
-                    'category'  => 'Category',
-                    'serial-no' => 'Serial Number',
-                    'status'    => 'Status',
-                    'condition' => 'Condition',
+                    'asset-tag'     => 'Asset Tag',
+                    'parent-asset'  => 'Parent Lot',
+                    'tracking-mode' => 'Tracking Mode',
+                    'name'          => 'Asset Name',
+                    'product'       => 'Product',
+                    'model'         => 'Model',
+                    'category'      => 'Category',
+                    'serial-no'     => 'Serial Number',
+                    'status'        => 'Status',
+                    'condition'     => 'Condition',
                 ],
             ],
-
             'custody' => [
                 'title'   => 'Current Custody',
                 'entries' => [
@@ -337,9 +356,9 @@ return [
                     'issued-at'          => 'Issued At',
                     'expected-return-at' => 'Expected Return',
                     'custody-note'       => 'Custody Note',
+                    'held-quantity'      => 'Held Quantity',
                 ],
             ],
-
             'acquisition' => [
                 'title'   => 'Acquisition & Financials',
                 'entries' => [
@@ -348,16 +367,15 @@ return [
                     'warranty-until' => 'Warranty Until',
                     'cost'           => 'Cost',
                     'creator'        => 'Created By',
+                    'unit-cost'      => 'Unit Cost',
                 ],
             ],
-
             'notes' => [
                 'title'   => 'Notes',
                 'entries' => [
                     'note' => 'Notes',
                 ],
             ],
-
             'audit' => [
                 'title'   => 'Audit',
                 'entries' => [
@@ -367,7 +385,6 @@ return [
             ],
         ],
     ],
-
     'relation-manager' => [
         'assignments' => [
             'title'   => 'Custody & Movement History',
@@ -396,7 +413,6 @@ return [
             ],
         ],
     ],
-
     'pages' => [
         'list' => [
             'header-actions' => [
@@ -409,16 +425,18 @@ return [
                 ],
             ],
             'tabs' => [
-                'all'            => 'All',
-                'available'      => 'Available',
-                'consumables'    => 'Consumables',
-                'site-assets'    => 'Fixed Site Assets',
-                'with-employees' => 'With Employees',
-                'at-sites'       => 'At Sites / Warehouses',
-                'in-the-field'   => 'In the Field',
-                'overdue-return' => 'Overdue Return',
-                'scrapped-lost'  => 'Scrapped / Lost',
-                'archived'       => 'Archived',
+                'all'             => 'All',
+                'available'       => 'Available',
+                'quantity-assets' => 'Quantity-Tracked Assets',
+                'consumables'     => 'Consumables',
+                'site-assets'     => 'Fixed Site Assets',
+                'with-employees'  => 'With Employees',
+                'at-sites'        => 'At Sites / Warehouses',
+                'in-the-field'    => 'In the Field',
+                'overdue-return'  => 'Overdue Return',
+                'scrapped-lost'   => 'Scrapped / Lost',
+                'archived'        => 'Archived',
+                'held'            => 'In Custody',
             ],
         ],
         'create' => [

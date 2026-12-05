@@ -15,7 +15,9 @@ use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Filament\Exports\AssetMovementExporter;
 use Webkul\Asset\Filament\Resources\AssetMovementResource;
 use Webkul\Asset\Filament\Resources\AssetResource;
+use Webkul\Asset\Filament\Resources\CustodyDocumentResource;
 use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetMovement;
 
 class AssignmentsRelationManager extends RelationManager
 {
@@ -45,8 +47,7 @@ class AssignmentsRelationManager extends RelationManager
         $owner = $this->getOwnerRecord();
 
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['fromWarehouse', 'fromEmployee', 'fromSite', 'toWarehouse', 'toEmployee', 'toSite', 'performedBy']))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['custodyDocument', 'fromWarehouse', 'fromEmployee', 'fromSite', 'toWarehouse', 'toEmployee', 'toSite', 'performedBy']))
             ->defaultSort('occurred_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -56,13 +57,20 @@ class AssignmentsRelationManager extends RelationManager
                     ->dateTime()
                     ->sortable(),
 
+                TextColumn::make('custodyDocument.number')
+                    ->label(__('assets::filament/resources/custody-document.table.columns.number'))
+                    ->placeholder('—')
+                    ->url(fn (AssetMovement $record): ?string => $record->custody_document_id
+                        ? CustodyDocumentResource::getUrl('view', ['record' => $record->custody_document_id])
+                        : null),
+
                 TextColumn::make('type')
                     ->label(__('assets::filament/resources/asset.relation-manager.assignments.columns.type'))
                     ->badge(),
 
                 TextColumn::make('quantity')
                     ->label(__('assets::filament/resources/asset-movement.table.columns.quantity'))
-                    ->numeric(decimalPlaces: 0)
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
                     ->sortable(),
 
                 TextColumn::make('source_type')
@@ -114,7 +122,7 @@ class AssignmentsRelationManager extends RelationManager
                     ->schema(AssetMovementResource::movementModalSchema(includeAsset: false)),
             ])
             ->toolbarActions([
-                AssetMovementExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset-movement.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetMovementExporter::class)
@@ -124,7 +132,7 @@ class AssignmentsRelationManager extends RelationManager
                     ->options(['context' => $owner instanceof Asset ? $owner->asset_tag : null])
                     ->visible(fn (): bool => AssetMovementResource::canViewAny())
                     ->authorize(fn (): bool => AssetMovementResource::canViewAny())
-                    ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetMovementExporter::applyExportOptions($query, $options))),
+                    ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetMovementExporter::applyExportOptions($query, $options)),
             ]);
     }
 }

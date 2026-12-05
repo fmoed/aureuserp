@@ -16,6 +16,7 @@ use Webkul\Asset\Filament\Resources\AssetSiteResource\RelationManagers\SiteAsset
 use Webkul\Asset\Filament\Resources\AssetSiteResource\Schemas\AssetSiteForm;
 use Webkul\Asset\Filament\Resources\AssetSiteResource\Schemas\AssetSiteInfolist;
 use Webkul\Asset\Filament\Resources\AssetSiteResource\Tables\AssetSitesTable;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetSite;
 
 class AssetSiteResource extends Resource
@@ -54,7 +55,14 @@ class AssetSiteResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with(['siteType', 'defaultCustodian', 'company', 'creator']);
+        return parent::getEloquentQuery()
+            ->with(['siteType', 'defaultCustodian', 'company', 'creator'])
+            ->addSelect([
+                'assets_sum_cost' => AssetCustody::withoutGlobalScopes()
+                    ->selectRaw('COALESCE(SUM(asset_custodies.quantity * COALESCE(assets.unit_cost, assets.cost, 0)), 0)')
+                    ->join('assets', 'assets.id', '=', 'asset_custodies.asset_id')
+                    ->whereColumn('asset_custodies.site_id', 'asset_sites.id'),
+            ]);
     }
 
     public static function form(Schema $schema): Schema

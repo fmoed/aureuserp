@@ -33,6 +33,8 @@ return [
     'tag-required'                             => 'Une étiquette d’actif est requise car la génération automatique est désactivée.',
     'tag-already-exists'                       => 'L\'étiquette d\'actif est déjà utilisée.',
     'serial-already-exists'                    => 'Le numéro de série est déjà utilisé.',
+    'serial-cross-already-exists'              => 'Cette valeur est déjà utilisée comme numéro de série principal ou secondaire d’un autre actif.',
+    'serials-must-differ'                      => 'Le numéro de série secondaire doit être différent du numéro de série principal.',
     'bulk-name-required'                       => 'Un nom d’actif est requis lorsqu’aucun produit n’est sélectionné.',
     'bulk-empty'                               => 'Au moins une unité est requise.',
     'bulk-too-many'                            => 'Un maximum de 200 unités peut être enregistré à la fois.',
@@ -40,16 +42,22 @@ return [
     'bulk-tag-required'                        => 'Chaque unité nécessite une étiquette d’actif explicite car la génération automatique est désactivée. Manquants : :values.',
     'bulk-duplicate-in-batch'                  => 'Valeurs en double dans le lot : :values.',
     'bulk-duplicate-in-database'               => 'Ces valeurs existent déjà, y compris les actifs archivés : :values.',
+    'bulk-unit-only'                           => 'L\'enregistrement groupé par unité est réservé aux actifs durables suivis à l\'unité. Les actifs suivis par quantité et les consommables doivent être enregistrés en lots depuis le formulaire d\'actif.',
     'quantity-must-be-positive'                => 'La quantité doit être supérieure à zéro.',
+    'quantity-must-be-non-negative'            => 'La quantité ne doit pas être négative.',
     'insufficient-consumable-quantity'         => 'La quantité demandée (:requested) dépasse le solde disponible (:available).',
     'single-employee-only-for-assets'          => 'Les actifs fixes ne peuvent être remis qu\'à un seul employé.',
     'batch-issue-disabled'                     => 'L\'émission groupée de consommables est désactivée. Sélectionnez un seul employé.',
-
-    'chatter' => [
+    'chatter'                                  => [
         'issued'      => 'Actif remis à :holder.',
         'transferred' => 'Garde transférée à :holder.',
         'returned'    => 'Actif retourné avec l’état :condition.',
         'scrapped'    => 'Actif marqué comme mis au rebut.',
         'lost'        => 'Actif marqué comme perdu.',
     ],
+    'holder-required'            => 'An employee or site is required for this custody.',
+    'ambiguous-custody-holder'   => 'Multiple active custodies exist for this asset; please perform the action on the specific active custody record.',
+    'document-lines-required'    => 'At least one asset line is required on a custody document.',
+    'document-already-processed' => 'This custody document has already been processed.',
+    'document-immutable'         => 'Confirmed or cancelled custody documents cannot be modified or deleted.',
 ];

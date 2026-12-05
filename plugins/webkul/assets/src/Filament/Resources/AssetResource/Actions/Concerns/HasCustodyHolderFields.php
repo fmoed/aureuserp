@@ -9,13 +9,16 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Webkul\Asset\Enums\AssetSiteUsage;
-use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Filament\Resources\AssetSiteResource;
 use Webkul\Asset\Filament\Resources\AssetSiteResource\Schemas\AssetSiteForm;
 use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetSite;
+use Webkul\Asset\Models\AssetWarehouse;
 use Webkul\Asset\Settings\AssetSettings;
+use Webkul\Employee\Models\Department;
 use Webkul\Employee\Models\Employee;
 
 trait HasCustodyHolderFields
@@ -33,7 +36,17 @@ trait HasCustodyHolderFields
                     'employee_custody' => __("assets::filament/resources/asset.actions.{$translationPrefix}.fields.allocation-modes.employee-custody"),
                     'site_asset'       => app(AssetSettings::class)->enable_site_assets ? __("assets::filament/resources/asset.actions.{$translationPrefix}.fields.allocation-modes.site-asset") : null,
                 ]))
-                ->default(fn (?Asset $record): string => app(AssetSettings::class)->enable_site_assets && $record && $record->status === AssetStatus::Held && blank($record->current_employee_id) && filled($record->current_site_id) ? 'site_asset' : 'employee_custody')
+                ->default(function (?Model $record): string {
+                    if (! app(AssetSettings::class)->enable_site_assets) {
+                        return 'employee_custody';
+                    }
+
+                    if ($record instanceof AssetCustody && blank($record->employee_id) && filled($record->site_id)) {
+                        return 'site_asset';
+                    }
+
+                    return 'employee_custody';
+                })
                 ->visible(fn (): bool => (bool) app(AssetSettings::class)->enable_site_assets)
                 ->inline()
                 ->live()
@@ -45,12 +58,12 @@ trait HasCustodyHolderFields
                         $set('department_ids', null);
 
                         $siteId = $get('site_id');
-                        if ($siteId && AssetSite::find($siteId)?->usage_type !== AssetSiteUsage::AssetLocation) {
+                        if ($siteId && AssetSite::withoutGlobalScopes()->find($siteId)?->usage_type !== AssetSiteUsage::AssetLocation) {
                             $set('site_id', null);
                         }
                     } elseif ($state === 'employee_custody') {
                         $siteId = $get('site_id');
-                        if ($siteId && AssetSite::find($siteId)?->usage_type !== AssetSiteUsage::CustodyZone) {
+                        if ($siteId && AssetSite::withoutGlobalScopes()->find($siteId)?->usage_type !== AssetSiteUsage::CustodyZone) {
                             $set('site_id', null);
                         }
                     }
@@ -58,21 +71,11 @@ trait HasCustodyHolderFields
 
             Select::make('site_id')
                 ->label(__("assets::filament/resources/asset.actions.{$translationPrefix}.fields.site"))
-                ->relationship(
-                    'currentSite',
-                    'full_name',
-                    modifyQueryUsing: fn (Builder $query, Asset $record, Get $get) => $query
-                        ->where('company_id', $record->company_id)
-                        ->where('is_active', true)
-                        ->when(
-                            $get('allocation_mode') === 'site_asset',
-                            fn (Builder $q) => $q->where('usage_type', AssetSiteUsage::AssetLocation),
-                            fn (Builder $q) => $q->where('usage_type', AssetSiteUsage::CustodyZone),
-                        )
-                        ->orderBy('full_name'),
-                )
+                ->options(fn (?Model $record, Get $get): array => static::siteOptions(
+                    static::resolveRecordCompanyId($record, $get),
+                    $get('allocation_mode') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone,
+                ))
                 ->searchable()
-                ->preload()
                 ->rules($holderRules)
                 ->live()
                 ->required(fn (Get $get): bool => $get('allocation_mode') === 'site_asset'
@@ -81,13 +84,15 @@ trait HasCustodyHolderFields
                             ? (bool) app(AssetSettings::class)->require_site_on_consumable_issue
                             : (bool) app(AssetSettings::class)->require_site_on_custody
                     )))
-                ->afterStateUpdated(function (Set $set, Get $get, mixed $state, Asset $record): void {
+                ->afterStateUpdated(function (Set $set, Get $get, mixed $state, ?Model $record): void {
                     if (($get('allocation_mode') ?? 'employee_custody') !== 'employee_custody') {
                         return;
                     }
 
-                    if (static::isBatchConsumableMode($get)) {
-                        static::syncConsumableRecipients($set, $get, (int) $record->company_id);
+                    $companyId = static::resolveRecordCompanyId($record, $get);
+
+                    if (static::isBatchIssueMode($get)) {
+                        static::syncBatchRecipients($set, $get, $companyId);
 
                         return;
                     }
@@ -103,6 +108,15 @@ trait HasCustodyHolderFields
                     $schema,
                     $get('allocation_mode') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone,
                 ))
+                ->createOptionUsing(function (array $data, ?Model $record, Get $get): int {
+                    $usage = $get('allocation_mode') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone;
+
+                    return AssetSite::query()->create([
+                        ...$data,
+                        'company_id' => $data['company_id'] ?? static::resolveRecordCompanyId($record, $get),
+                        'usage_type' => $usage,
+                    ])->id;
+                })
                 ->createOptionAction(fn ($action) => $action
                     ->visible(fn (): bool => AssetSiteResource::canCreate())
                     ->authorize(fn (): bool => AssetSiteResource::canCreate())),
@@ -110,51 +124,32 @@ trait HasCustodyHolderFields
             Select::make('department_ids')
                 ->label(__("assets::filament/resources/asset.actions.{$translationPrefix}.fields.departments"))
                 ->helperText(__("assets::filament/resources/asset.actions.{$translationPrefix}.fields.departments-help"))
-                ->relationship(
-                    'currentEmployee.department',
-                    'name',
-                    modifyQueryUsing: fn (Builder $query, Asset $record) => $query->where('company_id', $record->company_id)->orderBy('name'),
-                )
+                ->options(fn (?Model $record, Get $get): array => static::departmentOptions(static::resolveRecordCompanyId($record, $get)))
                 ->multiple()
                 ->searchable()
-                ->preload()
                 ->live()
                 ->dehydrated(false)
-                ->loadStateFromRelationshipsUsing(null)
-                ->saveRelationshipsUsing(null)
-                ->visible(fn (Get $get): bool => static::isBatchConsumableMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody')
-                ->afterStateUpdated(fn (Set $set, Get $get, Asset $record) => static::syncConsumableRecipients($set, $get, (int) $record->company_id)),
+                ->visible(fn (Get $get): bool => static::isBatchIssueMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody')
+                ->afterStateUpdated(fn (Set $set, Get $get, ?Model $record) => static::syncBatchRecipients($set, $get, static::resolveRecordCompanyId($record, $get))),
 
             Select::make('employee_id')
                 ->label(__("assets::filament/resources/asset.actions.{$translationPrefix}.fields.employee"))
-                ->relationship(
-                    'currentEmployee',
-                    'name',
-                    modifyQueryUsing: fn (Builder $query, Asset $record) => $query->where('company_id', $record->company_id)->where('is_active', true),
-                )
+                ->getSearchResultsUsing(fn (string $search, ?Model $record, Get $get): array => static::searchEmployeeOptions($search, static::resolveRecordCompanyId($record, $get)))
+                ->getOptionLabelUsing(fn (mixed $value, ?Model $record, Get $get): ?string => static::resolveEmployeeOptionLabel($value, static::resolveRecordCompanyId($record, $get)))
                 ->searchable()
-                ->preload()
                 ->rules($holderRules)
-                ->visible(fn (Get $get): bool => ! static::isBatchConsumableMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody')
-                ->required(fn (Get $get): bool => ! static::isBatchConsumableMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody'),
+                ->visible(fn (Get $get): bool => ! static::isBatchIssueMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody')
+                ->required(fn (Get $get): bool => ! static::isBatchIssueMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody'),
 
             Select::make('employee_ids')
                 ->label(__("assets::filament/resources/asset.actions.{$translationPrefix}.fields.employees"))
-                ->relationship(
-                    'currentEmployee',
-                    'name',
-                    modifyQueryUsing: fn (Builder $query, Asset $record) => $query->where('company_id', $record->company_id)->where('is_active', true)->orderBy('name'),
-                )
+                ->getSearchResultsUsing(fn (string $search, ?Model $record, Get $get): array => static::searchEmployeeOptions($search, static::resolveRecordCompanyId($record, $get)))
+                ->getOptionLabelsUsing(fn (array $values, ?Model $record, Get $get): array => static::resolveEmployeeOptionLabels($values, static::resolveRecordCompanyId($record, $get)))
                 ->multiple()
                 ->searchable()
-                ->preload()
                 ->live()
                 ->rules($holderRules)
                 ->dehydrated()
-                ->loadStateFromRelationshipsUsing(null)
-                ->saveRelationshipsUsing(null)
-                ->extraFieldWrapperAttributes(['class' => 'fi-fo-select-scrollable'])
-                ->extraAttributes(['class' => 'fi-fo-select-scrollable'])
                 ->hint(function (Get $get) use ($translationPrefix): string {
                     $count = count(array_filter((array) ($get('employee_ids') ?? [])));
                     $quantity = max(0, (float) ($get('quantity') ?: 1));
@@ -165,15 +160,126 @@ trait HasCustodyHolderFields
                         'total' => $total,
                     ]);
                 })
-                ->visible(fn (Get $get): bool => static::isBatchConsumableMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody')
-                ->required(fn (Get $get): bool => static::isBatchConsumableMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody'),
+                ->visible(fn (Get $get): bool => static::isBatchIssueMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody')
+                ->required(fn (Get $get): bool => static::isBatchIssueMode($get) && ($get('allocation_mode') ?? 'employee_custody') === 'employee_custody'),
         ];
     }
 
-    protected static function isBatchConsumableMode(Get $get): bool
+    protected static function resolveRecordCompanyId(?Model $record, Get $get): int
     {
-        return (bool) $get('selected_consumable')
-            && (bool) app(AssetSettings::class)->enable_consumables_batch_issue;
+        if ($record instanceof Asset || $record instanceof AssetCustody) {
+            return (int) $record->company_id;
+        }
+
+        return (int) ($get('company_id') ?: current_company_id() ?: 0);
+    }
+
+    protected static function isBatchIssueMode(Get $get): bool
+    {
+        if (! (bool) $get('selected_quantity_tracked')) {
+            return false;
+        }
+
+        if ((bool) $get('selected_consumable')) {
+            return (bool) app(AssetSettings::class)->enable_consumables_batch_issue;
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function siteOptions(int $companyId, ?AssetSiteUsage $usage = null): array
+    {
+        return once(fn (): array => AssetSite::withoutGlobalScopes()
+            ->where('company_id', $companyId)
+            ->where('is_active', true)
+            ->whereNull('deleted_at')
+            ->when($usage !== null, fn ($q) => $q->where('usage_type', $usage))
+            ->orderBy('full_name')
+            ->get(['id', 'full_name', 'name'])
+            ->mapWithKeys(fn (AssetSite $site): array => [$site->id => $site->full_name ?: $site->name])
+            ->all());
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function warehouseOptions(int $companyId): array
+    {
+        return once(fn (): array => AssetWarehouse::withoutGlobalScopes()
+            ->where('company_id', $companyId)
+            ->where('is_active', true)
+            ->whereNull('deleted_at')
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->mapWithKeys(fn (AssetWarehouse $wh): array => [$wh->id => $wh->name])
+            ->all());
+    }
+
+    protected static function activeEmployeeQuery(int $companyId): Builder
+    {
+        return Employee::withoutGlobalScopes()
+            ->where('company_id', $companyId)
+            ->where('is_active', true)
+            ->whereNull('deleted_at');
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function searchEmployeeOptions(string $search, int $companyId): array
+    {
+        return static::activeEmployeeQuery($companyId)
+            ->when(filled($search), fn (Builder $query) => $query->where('name', 'like', "%{$search}%"))
+            ->orderBy('name')
+            ->limit(50)
+            ->pluck('name', 'id')
+            ->all();
+    }
+
+    public static function resolveEmployeeOptionLabel(mixed $value, int $companyId): ?string
+    {
+        if (blank($value)) {
+            return null;
+        }
+
+        return static::activeEmployeeQuery($companyId)
+            ->whereKey($value)
+            ->value('name');
+    }
+
+    /**
+     * @param  array<int, int|string>  $values
+     * @return array<int, string>
+     */
+    public static function resolveEmployeeOptionLabels(array $values, int $companyId): array
+    {
+        $ids = array_values(array_filter(array_map('intval', $values)));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        return static::activeEmployeeQuery($companyId)
+            ->whereIn('id', $ids)
+            ->pluck('name', 'id')
+            ->all();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function departmentOptions(int $companyId): array
+    {
+        return once(fn (): array => Department::withoutGlobalScopes()
+            ->where('company_id', $companyId)
+            ->whereNull('deleted_at')
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->mapWithKeys(fn (Department $dept): array => [$dept->id => $dept->name])
+            ->all());
     }
 
     /**
@@ -188,18 +294,20 @@ trait HasCustodyHolderFields
             return [];
         }
 
-        return Employee::query()
+        return Employee::withoutGlobalScopes()
             ->where('company_id', $companyId)
             ->where('is_active', true)
+            ->whereNull('deleted_at')
             ->whereIn('department_id', $ids)
             ->orderBy('name')
-            ->pluck('id')
+            ->get(['id'])
+            ->map(fn (Employee $emp): int => (int) $emp->id)
             ->all();
     }
 
-    protected static function syncConsumableRecipients(Set $set, Get $get, int $companyId): void
+    protected static function syncBatchRecipients(Set $set, Get $get, int $companyId): void
     {
-        if (! static::isBatchConsumableMode($get) || ($get('allocation_mode') ?? 'employee_custody') !== 'employee_custody') {
+        if (! static::isBatchIssueMode($get) || ($get('allocation_mode') ?? 'employee_custody') !== 'employee_custody') {
             return;
         }
 
@@ -225,7 +333,7 @@ trait HasCustodyHolderFields
             return null;
         }
 
-        return AssetSite::query()
+        return AssetSite::withoutGlobalScopes()
             ->whereKey($siteId)
             ->value('default_custodian_employee_id');
     }
@@ -241,18 +349,30 @@ trait HasCustodyHolderFields
 
         $custodianId = static::siteDefaultCustodian($siteId);
 
-        $holderIds = Asset::query()
+        $holderIds = AssetCustody::withoutGlobalScopes()
             ->where('company_id', $companyId)
-            ->where('current_site_id', $siteId)
-            ->where('status', AssetStatus::Held)
-            ->whereNotNull('current_employee_id')
-            ->pluck('current_employee_id');
+            ->where('site_id', $siteId)
+            ->whereNotNull('employee_id')
+            ->get(['employee_id'])
+            ->map(fn (AssetCustody $c): int => (int) $c->employee_id);
 
-        return Employee::query()
+        if ($custodianId) {
+            $holderIds->push((int) $custodianId);
+        }
+
+        $candidateIds = $holderIds->filter()->unique()->values()->all();
+
+        if ($candidateIds === []) {
+            return [];
+        }
+
+        return Employee::withoutGlobalScopes()
             ->where('company_id', $companyId)
             ->where('is_active', true)
-            ->whereIn('id', $holderIds->push($custodianId)->filter()->unique()->values()->all())
-            ->pluck('id')
+            ->whereNull('deleted_at')
+            ->whereIn('id', $candidateIds)
+            ->get(['id'])
+            ->map(fn (Employee $emp): int => (int) $emp->id)
             ->all();
     }
 
@@ -274,8 +394,8 @@ trait HasCustodyHolderFields
             ->imageResizeTargetWidth('1600')
             ->imageResizeTargetHeight('1200')
             ->directory('assets/attachments')
-            ->disk('public')
-            ->visibility('public')
+            ->disk('local')
+            ->visibility('private')
             ->downloadable()
             ->openable()
             ->previewable()

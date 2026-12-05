@@ -25,8 +25,8 @@ class AssetProductExporter extends Exporter
                 'assets as terminated_assets_count' => fn (Builder $q) => $q->whereIn('status', [AssetStatus::Scrapped, AssetStatus::Lost]),
             ])
             ->withSum('assets as assets_count', 'initial_quantity')
-            ->withSum(['assets as available_assets_count' => fn (Builder $q) => $q->where('status', AssetStatus::Available)], 'quantity')
-            ->withSum(['assets as held_assets_count' => fn (Builder $q) => $q->where('status', AssetStatus::Held)], 'quantity')
+            ->withSum(['assets as available_assets_count' => fn (Builder $q) => $q->where('status', AssetStatus::Available)], 'available_quantity')
+            ->withSum('custodies as held_assets_count', 'quantity')
             ->withSum('assets', 'cost');
     }
 

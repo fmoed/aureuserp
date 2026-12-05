@@ -34,7 +34,6 @@ class AssetWarehousesTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -182,7 +181,7 @@ class AssetWarehousesTable
                             }
                         }),
                     RestoreBulkAction::make(),
-                    AssetWarehouseExporter::configureExportAction(ExportBulkAction::make()
+                    ExportBulkAction::make()
                         ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                         ->icon('heroicon-o-arrow-up-tray')
                         ->exporter(AssetWarehouseExporter::class)
@@ -190,9 +189,9 @@ class AssetWarehousesTable
                         ->modalWidth('2xl')
                         ->chunkSize(250)
                         ->visible(fn (): bool => AssetWarehouseResource::canViewAny())
-                        ->authorize(fn (): bool => AssetWarehouseResource::canViewAny())),
+                        ->authorize(fn (): bool => AssetWarehouseResource::canViewAny()),
                 ]),
-                AssetWarehouseExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetWarehouseExporter::class)
@@ -200,7 +199,7 @@ class AssetWarehousesTable
                     ->modalWidth('2xl')
                     ->chunkSize(250)
                     ->visible(fn (): bool => AssetWarehouseResource::canViewAny())
-                    ->authorize(fn (): bool => AssetWarehouseResource::canViewAny())),
+                    ->authorize(fn (): bool => AssetWarehouseResource::canViewAny()),
             ]);
     }
 }

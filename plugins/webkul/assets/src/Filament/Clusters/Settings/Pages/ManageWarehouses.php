@@ -12,11 +12,10 @@ use Filament\Schemas\Schema;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use UnitEnum;
-use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Filament\Resources\AssetSiteResource;
 use Webkul\Asset\Filament\Resources\AssetWarehouseResource;
 use Webkul\Asset\Filament\Resources\AssetWarehouseResource\Schemas\AssetWarehouseForm;
-use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetWarehouse;
 use Webkul\Asset\Settings\AssetSettings;
 use Webkul\Support\Filament\Clusters\Settings;
@@ -129,10 +128,9 @@ class ManageWarehouses extends SettingsPage
     protected function beforeSave(): void
     {
         if (isset($this->data['enable_site_assets']) && ! (bool) $this->data['enable_site_assets']) {
-            $hasHeldSiteAssets = Asset::withoutGlobalScopes()
-                ->where('status', AssetStatus::Held)
-                ->whereNull('current_employee_id')
-                ->whereNotNull('current_site_id')
+            $hasHeldSiteAssets = AssetCustody::withoutGlobalScopes()
+                ->whereNull('employee_id')
+                ->whereNotNull('site_id')
                 ->exists();
 
             if ($hasHeldSiteAssets) {

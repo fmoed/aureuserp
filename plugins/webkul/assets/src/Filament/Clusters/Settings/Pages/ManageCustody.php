@@ -3,6 +3,7 @@
 namespace Webkul\Asset\Filament\Clusters\Settings\Pages;
 
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Pages\SettingsPage;
@@ -76,6 +77,22 @@ class ManageCustody extends SettingsPage
                         Toggle::make('prevent_duplicate_product_custody')
                             ->label(__('assets::filament/pages/manage-assets.form.fields.prevent-duplicate-product-custody'))
                             ->helperText(__('assets::filament/pages/manage-assets.form.helpers.prevent-duplicate-product-custody')),
+                        TextInput::make('custody_document_prefix')
+                            ->label(__('assets::filament/pages/manage-assets.form.fields.custody-document-prefix'))
+                            ->default('CUS-')
+                            ->maxLength(20)
+                            ->required(),
+                        TextInput::make('custody_document_padding')
+                            ->label(__('assets::filament/pages/manage-assets.form.fields.custody-document-padding'))
+                            ->numeric()
+                            ->minValue(3)
+                            ->maxValue(8)
+                            ->default(5)
+                            ->required(),
+                        Textarea::make('custody_receipt_terms')
+                            ->label(__('assets::filament/pages/manage-assets.form.fields.custody-receipt-terms'))
+                            ->rows(3)
+                            ->columnSpanFull(),
                     ])
                     ->columns(2),
 

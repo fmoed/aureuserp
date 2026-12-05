@@ -17,10 +17,11 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Webkul\Asset\Enums\AssetSiteUsage;
 use Webkul\Asset\Filament\Resources\AssetSiteResource;
-use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetMovement;
 use Webkul\Asset\Models\AssetSite;
 use Webkul\Asset\Models\AssetSiteType;
+use Webkul\Asset\Models\CustodyDocument;
 use Webkul\Employee\Models\Employee;
 
 class AssetSiteForm
@@ -208,7 +209,11 @@ class AssetSiteForm
 
         return static::$referencedCache[$record->id] ??= (
             AssetSite::withoutGlobalScopes()->withTrashed()->where('parent_id', $record->id)->exists()
-            || Asset::withoutGlobalScopes()->withTrashed()->whereIn('current_site_id', AssetSite::subtreeIds($record->id))->exists()
+            || AssetCustody::withoutGlobalScopes()->whereIn('site_id', AssetSite::subtreeIds($record->id))->exists()
+            || CustodyDocument::withoutGlobalScopes()->where(function (Builder $q) use ($record): void {
+                $subtree = AssetSite::subtreeIds($record->id);
+                $q->whereIn('from_site_id', $subtree)->orWhereIn('to_site_id', $subtree);
+            })->exists()
             || AssetMovement::withoutGlobalScopes()->where(function (Builder $q) use ($record): void {
                 $subtree = AssetSite::subtreeIds($record->id);
                 $q->whereIn('from_site_id', $subtree)->orWhereIn('to_site_id', $subtree);

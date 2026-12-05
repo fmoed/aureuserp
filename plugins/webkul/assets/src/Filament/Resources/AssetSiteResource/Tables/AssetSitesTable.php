@@ -28,7 +28,6 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Enums\AssetSiteUsage;
-use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Filament\Exports\AssetSiteExporter;
 use Webkul\Asset\Filament\Resources\AssetSiteResource;
 use Webkul\Asset\Models\AssetSite;
@@ -38,7 +37,6 @@ class AssetSitesTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -79,14 +77,15 @@ class AssetSitesTable
 
                 TextColumn::make('assets_count')
                     ->label(__('assets::filament/resources/asset-site.table.columns.assets-count'))
-                    ->counts(['assets' => fn (Builder $query) => $query->where('status', AssetStatus::Held)])
+                    ->sum('custodies as assets_count', 'quantity')
+                    ->numeric(decimalPlaces: 0)
+                    ->default(0)
                     ->badge()
                     ->color('warning')
                     ->sortable(),
 
                 TextColumn::make('assets_sum_cost')
                     ->label(__('assets::filament/resources/asset-site.table.columns.total-cost'))
-                    ->sum(['assets' => fn (Builder $query) => $query->where('status', AssetStatus::Held)], 'cost')
                     ->numeric(decimalPlaces: 2)
                     ->placeholder('0.00')
                     ->sortable()
@@ -228,7 +227,7 @@ class AssetSitesTable
                             }
                         }),
                     RestoreBulkAction::make(),
-                    AssetSiteExporter::configureExportAction(ExportBulkAction::make()
+                    ExportBulkAction::make()
                         ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                         ->icon('heroicon-o-arrow-up-tray')
                         ->exporter(AssetSiteExporter::class)
@@ -236,9 +235,9 @@ class AssetSitesTable
                         ->modalWidth('2xl')
                         ->chunkSize(250)
                         ->visible(fn (): bool => AssetSiteResource::canViewAny())
-                        ->authorize(fn (): bool => AssetSiteResource::canViewAny())),
+                        ->authorize(fn (): bool => AssetSiteResource::canViewAny()),
                 ]),
-                AssetSiteExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetSiteExporter::class)
@@ -246,7 +245,7 @@ class AssetSitesTable
                     ->modalWidth('2xl')
                     ->chunkSize(250)
                     ->visible(fn (): bool => AssetSiteResource::canViewAny())
-                    ->authorize(fn (): bool => AssetSiteResource::canViewAny())),
+                    ->authorize(fn (): bool => AssetSiteResource::canViewAny()),
             ])
             ->emptyStateActions([
                 CreateAction::make()

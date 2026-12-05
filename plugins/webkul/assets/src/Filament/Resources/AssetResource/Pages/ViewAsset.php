@@ -11,6 +11,7 @@ use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Filament\Resources\AssetResource;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\IssueAssetAction;
+use Webkul\Asset\Filament\Resources\AssetResource\Actions\PrintAssetLabelsAction;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\ReturnAssetAction;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\TerminateAssetAction;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\TransferAssetAction;
@@ -31,6 +32,7 @@ class ViewAsset extends ViewRecord
             ChatterAction::make()
                 ->resource(static::$resource),
             ActionGroup::make([
+                PrintAssetLabelsAction::make(),
                 TerminateAssetAction::make('scrap', AssetStatus::Scrapped),
                 TerminateAssetAction::make('markLost', AssetStatus::Lost),
                 DeleteAction::make()

@@ -16,10 +16,12 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetSiteUsage;
 use Webkul\Asset\Enums\AssetStatus;
+use Webkul\Asset\Enums\AssetTrackingMode;
 use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\Concerns\HasCustodyHolderFields;
 use Webkul\Asset\Filament\Resources\AssetSiteResource;
@@ -57,6 +59,16 @@ class AssetForm
                                         );
                                     }),
 
+                                Hidden::make('selected_tracking_mode')
+                                    ->dehydrated(false)
+                                    ->afterStateHydrated(function (Hidden $component, ?Model $record): void {
+                                        $component->state(
+                                            $record instanceof Asset && $record->exists
+                                                ? ($record->product?->tracking_mode?->value ?? AssetTrackingMode::Unit->value)
+                                                : AssetTrackingMode::Unit->value
+                                        );
+                                    }),
+
                                 Select::make('product_id')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.product'))
                                     ->relationship(
@@ -75,22 +87,31 @@ class AssetForm
                                         .($record->trashed() ? ' (Deleted)' : ''))
                                     ->disableOptionWhen(fn ($label): bool => str_contains((string) $label, ' (Deleted)'))
                                     ->searchable(['name', 'model'])
-                                    ->preload()
                                     ->required()
                                     ->live()
                                     ->afterStateUpdated(function (Set $set, Get $get, mixed $state): void {
                                         if (! $state) {
                                             $set('selected_product_type', AssetProductType::Asset->value);
+                                            $set('selected_tracking_mode', AssetTrackingMode::Unit->value);
 
                                             return;
                                         }
 
-                                        $product = AssetProduct::withTrashed()->find($state);
+                                        $product = AssetProduct::withoutGlobalScopes()->withTrashed()->find($state);
 
                                         $set('selected_product_type', $product?->type?->value ?? AssetProductType::Asset->value);
+                                        $set('selected_tracking_mode', $product?->tracking_mode?->value ?? AssetTrackingMode::Unit->value);
 
-                                        if ($product && (blank($get('cost')) || (float) $get('cost') === 0.0) && filled($product->cost)) {
-                                            $set('cost', $product->cost);
+                                        if ($product) {
+                                            $qty = $product->isQuantityTracked() ? max(1, (float) ($get('initial_quantity') ?: 1)) : 1;
+
+                                            if ((blank($get('cost')) || (float) $get('cost') === 0.0) && filled($product->cost)) {
+                                                $set('cost', round((float) $product->cost * $qty, 2));
+                                            }
+
+                                            $set('accounting_treatment', $product->resolveAccountingTreatment(
+                                                filled($get('cost')) ? (float) $get('cost') : null
+                                            )->value);
                                         }
                                     })
                                     ->createOptionForm(fn (Schema $schema): Schema => ProductForm::configure($schema))
@@ -127,7 +148,7 @@ class AssetForm
 
                                 TextInput::make('serial_no')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.serial-no'))
-                                    ->required(fn (?Model $record, Get $get): bool => ! static::isConsumableState($record, $get) && (bool) app(AssetSettings::class)->require_serial_by_default)
+                                    ->required(fn (?Model $record, Get $get): bool => ! static::isQuantityTrackedState($record, $get) && (bool) app(AssetSettings::class)->require_serial_by_default)
                                     ->unique(
                                         ignoreRecord: true,
                                         modifyRuleUsing: fn ($rule, Get $get) => $rule->where('company_id', $get('company_id') ?: current_company_id()),
@@ -135,17 +156,31 @@ class AssetForm
                                     ->validationMessages([
                                         'unique' => __('assets::services/asset-custody.serial-already-exists'),
                                     ])
-                                    ->visible(fn (?Model $record, Get $get): bool => ! static::isConsumableState($record, $get))
+                                    ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? trim($state) : null)
+                                    ->visible(fn (?Model $record, Get $get): bool => ! static::isQuantityTrackedState($record, $get))
+                                    ->maxLength(255),
+
+                                TextInput::make('secondary_serial_no')
+                                    ->label(__('assets::filament/resources/asset.form.sections.general.fields.secondary-serial-no'))
+                                    ->unique(
+                                        ignoreRecord: true,
+                                        modifyRuleUsing: fn ($rule, Get $get) => $rule->where('company_id', $get('company_id') ?: current_company_id()),
+                                    )
+                                    ->validationMessages([
+                                        'unique' => __('assets::services/asset-custody.serial-cross-already-exists'),
+                                    ])
+                                    ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? trim($state) : null)
+                                    ->visible(fn (?Model $record, Get $get): bool => ! static::isQuantityTrackedState($record, $get))
                                     ->maxLength(255),
 
                                 TextInput::make('initial_quantity')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.quantity'))
                                     ->helperText(__('assets::filament/resources/asset.form.sections.general.fields.quantity-help'))
                                     ->numeric()
-                                    ->minValue(1)
+                                    ->minValue(0.01)
                                     ->default(1)
-                                    ->required(fn (?Model $record, Get $get): bool => static::isConsumableState($record, $get))
-                                    ->visible(fn (?Model $record, Get $get): bool => static::isConsumableState($record, $get))
+                                    ->required(fn (?Model $record, Get $get): bool => static::isQuantityTrackedState($record, $get))
+                                    ->visible(fn (?Model $record, Get $get): bool => static::isQuantityTrackedState($record, $get))
                                     ->disabled(fn (?Model $record): bool => $record !== null && $record->exists),
 
                                 Select::make('condition')
@@ -154,6 +189,13 @@ class AssetForm
                                     ->required(fn (?Model $record, Get $get): bool => ! static::isConsumableState($record, $get))
                                     ->visible(fn (?Model $record, Get $get): bool => ! static::isConsumableState($record, $get))
                                     ->default(fn (): mixed => AssetCondition::tryFrom((string) app(AssetSettings::class)->default_condition) ?? AssetCondition::New),
+
+                                Select::make('accounting_treatment')
+                                    ->label(__('assets::filament/resources/asset.form.sections.general.fields.accounting-treatment'))
+                                    ->options(AssetAccountingTreatment::options())
+                                    ->default(AssetAccountingTreatment::Capitalized->value)
+                                    ->visible(fn (?Model $record, Get $get): bool => ! static::isConsumableState($record, $get))
+                                    ->required(fn (?Model $record, Get $get): bool => ! static::isConsumableState($record, $get)),
                             ])
                             ->columns(2),
 
@@ -172,12 +214,13 @@ class AssetForm
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.cost'))
                                     ->numeric()
                                     ->minValue(0)
-                                    ->default(0),
+                                    ->default(0)
+                                    ->prefix(fn (): string => current_company()?->currency?->symbol ?? default_currency_code()),
                             ])
                             ->columns(3),
 
                         Section::make(__('assets::filament/resources/asset.infolist.sections.custody.title'))
-                            ->visible(fn (?Model $record): bool => ! $record?->exists || $record->status === AssetStatus::Available)
+                            ->visible(fn (?Model $record): bool => ! $record?->exists || ($record instanceof Asset && (float) $record->available_quantity > 0))
                             ->schema([
                                 Radio::make('initial_placement')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.initial-placement'))
@@ -189,7 +232,6 @@ class AssetForm
                                     ->default('warehouse')
                                     ->inline()
                                     ->live()
-                                    ->dehydrated(false)
                                     ->visible(fn (?Model $record): bool => ! $record?->exists)
                                     ->afterStateUpdated(function (Set $set, Get $get, mixed $state): void {
                                         if ($state === 'warehouse') {
@@ -206,7 +248,7 @@ class AssetForm
                                             $set('issued_at', now()->toDateTimeString());
 
                                             $siteId = $get('current_site_id');
-                                            if ($siteId && AssetSite::find($siteId)?->usage_type !== AssetSiteUsage::AssetLocation) {
+                                            if ($siteId && AssetSite::withoutGlobalScopes()->find($siteId)?->usage_type !== AssetSiteUsage::AssetLocation) {
                                                 $set('current_site_id', null);
                                             }
                                         } elseif ($state === 'employee_custody') {
@@ -219,7 +261,7 @@ class AssetForm
                                             }
 
                                             $siteId = $get('current_site_id');
-                                            if ($siteId && AssetSite::find($siteId)?->usage_type !== AssetSiteUsage::CustodyZone) {
+                                            if ($siteId && AssetSite::withoutGlobalScopes()->find($siteId)?->usage_type !== AssetSiteUsage::CustodyZone) {
                                                 $set('current_site_id', null);
                                             }
                                         }
@@ -238,9 +280,12 @@ class AssetForm
                                     )
                                     ->default(fn (Get $get): ?int => Asset::resolveDefaultWarehouseId($get('company_id') ?: current_company_id()))
                                     ->searchable()
-                                    ->preload()
-                                    ->visible(fn (?Model $record, Get $get): bool => $record?->exists ? $record->status === AssetStatus::Available : ($get('initial_placement') ?? 'warehouse') === 'warehouse')
-                                    ->required(fn (?Model $record, Get $get): bool => $record?->exists ? $record->status === AssetStatus::Available : ($get('initial_placement') ?? 'warehouse') === 'warehouse')
+                                    ->visible(fn (?Model $record, Get $get): bool => $record?->exists
+                                        ? ($record instanceof Asset && (float) $record->available_quantity > 0)
+                                        : ($get('initial_placement') ?? 'warehouse') === 'warehouse')
+                                    ->required(fn (?Model $record, Get $get): bool => $record?->exists
+                                        ? ($record instanceof Asset && (float) $record->available_quantity > 0)
+                                        : ($get('initial_placement') ?? 'warehouse') === 'warehouse')
                                     ->createOptionForm(fn (Schema $schema): Schema => AssetWarehouseForm::configure($schema))
                                     ->createOptionAction(fn ($action) => $action
                                         ->visible(fn (): bool => AssetWarehouseResource::canCreate())
@@ -249,21 +294,11 @@ class AssetForm
 
                                 Select::make('current_site_id')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.current-site'))
-                                    ->relationship(
-                                        'currentSite',
-                                        'full_name',
-                                        modifyQueryUsing: fn (Builder $query, Get $get) => $query
-                                            ->where('is_active', true)
-                                            ->where(owned_by_company($get('company_id')))
-                                            ->when(
-                                                $get('initial_placement') === 'site_asset',
-                                                fn (Builder $q) => $q->where('usage_type', AssetSiteUsage::AssetLocation),
-                                                fn (Builder $q) => $q->where('usage_type', AssetSiteUsage::CustodyZone),
-                                            )
-                                            ->orderBy('full_name'),
-                                    )
+                                    ->options(fn (Get $get): array => static::siteOptions(
+                                        (int) ($get('company_id') ?: current_company_id() ?: 0),
+                                        $get('initial_placement') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone,
+                                    ))
                                     ->searchable()
-                                    ->preload()
                                     ->live()
                                     ->visible(fn (?Model $record, Get $get): bool => ! $record?->exists && in_array($get('initial_placement'), ['site_asset', 'employee_custody']))
                                     ->required(fn (?Model $record, Get $get): bool => ! $record?->exists && (
@@ -286,6 +321,15 @@ class AssetForm
                                         $schema,
                                         $get('initial_placement') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone,
                                     ))
+                                    ->createOptionUsing(function (array $data, Get $get): int {
+                                        $usage = $get('initial_placement') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone;
+
+                                        return AssetSite::query()->create([
+                                            ...$data,
+                                            'company_id' => $data['company_id'] ?? $get('company_id') ?: current_company_id(),
+                                            'usage_type' => $usage,
+                                        ])->id;
+                                    })
                                     ->createOptionAction(fn ($action) => $action
                                         ->visible(fn (): bool => AssetSiteResource::canCreate())
                                         ->authorize(fn (): bool => AssetSiteResource::canCreate()))
@@ -293,15 +337,9 @@ class AssetForm
 
                                 Select::make('current_employee_id')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.current-employee'))
-                                    ->relationship(
-                                        'currentEmployee',
-                                        'name',
-                                        modifyQueryUsing: fn (Builder $query, Get $get) => $query
-                                            ->where('is_active', true)
-                                            ->where(owned_by_company($get('company_id'))),
-                                    )
+                                    ->getSearchResultsUsing(fn (string $search, Get $get): array => static::searchEmployeeOptions($search, (int) ($get('company_id') ?: current_company_id() ?: 0)))
+                                    ->getOptionLabelUsing(fn (mixed $value, Get $get): ?string => static::resolveEmployeeOptionLabel($value, (int) ($get('company_id') ?: current_company_id() ?: 0)))
                                     ->searchable()
-                                    ->preload()
                                     ->visible(fn (?Model $record, Get $get): bool => ! $record?->exists && $get('initial_placement') === 'employee_custody')
                                     ->required(fn (?Model $record, Get $get): bool => ! $record?->exists && $get('initial_placement') === 'employee_custody')
                                     ->columnSpanFull(),
@@ -382,9 +420,22 @@ class AssetForm
             return $type === AssetProductType::Consumable || $type === AssetProductType::Consumable->value;
         }
 
-        return $record instanceof Asset
-            && $record->relationLoaded('product')
-            && (bool) $record->product?->isConsumable();
+        return $record instanceof Asset && $record->isConsumable();
+    }
+
+    protected static function isQuantityTrackedState(?Model $record, Get $get): bool
+    {
+        if (static::isConsumableState($record, $get)) {
+            return true;
+        }
+
+        $mode = $get('selected_tracking_mode');
+
+        if (filled($mode)) {
+            return $mode === AssetTrackingMode::Quantity || $mode === AssetTrackingMode::Quantity->value;
+        }
+
+        return $record instanceof Asset && $record->isQuantityTracked();
     }
 
     protected static function isLockedCompany(?Model $record): bool
@@ -393,6 +444,7 @@ class AssetForm
             && $record->exists
             && (
                 $record->status === AssetStatus::Held
+                || $record->custodies()->exists()
                 || $record->movements()->where('type', '!=', MovementType::Registered)->exists()
             );
     }

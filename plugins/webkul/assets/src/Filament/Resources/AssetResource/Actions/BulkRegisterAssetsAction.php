@@ -19,6 +19,7 @@ use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetSiteUsage;
+use Webkul\Asset\Enums\AssetTrackingMode;
 use Webkul\Asset\Filament\Resources\AssetResource;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\Concerns\HasCustodyHolderFields;
 use Webkul\Asset\Filament\Resources\AssetSiteResource;
@@ -82,6 +83,7 @@ class BulkRegisterAssetsAction
                                     ->where(hide_deleted_unless_selected($state))
                                     ->where(fn (Builder $q) => $q->where('is_active', true)->when(filled($state), fn (Builder $sq) => $sq->orWhereKey($state)))
                                     ->where('type', AssetProductType::Asset->value)
+                                    ->where('tracking_mode', AssetTrackingMode::Unit->value)
                                     ->where(owned_by_company($get('company_id'))),
                             )
                             ->getOptionLabelFromRecordUsing(fn (AssetProduct $record): string => $record->name
@@ -90,7 +92,6 @@ class BulkRegisterAssetsAction
                                 .($record->trashed() ? ' (Deleted)' : ''))
                             ->disableOptionWhen(fn ($label): bool => str_contains((string) $label, ' (Deleted)'))
                             ->searchable(['name', 'model'])
-                            ->preload()
                             ->required()
                             ->live()
                             ->afterStateUpdated(function (Set $set, Get $get, mixed $state): void {
@@ -129,7 +130,8 @@ class BulkRegisterAssetsAction
                             ->label(__('assets::filament/resources/asset.actions.bulk-register.fields.cost'))
                             ->numeric()
                             ->minValue(0)
-                            ->default(0),
+                            ->default(0)
+                            ->prefix(fn (): string => current_company()?->currency?->symbol ?? default_currency_code()),
 
                         DatePicker::make('purchase_date')
                             ->label(__('assets::filament/resources/asset.actions.bulk-register.fields.purchase-date'))
@@ -200,21 +202,11 @@ class BulkRegisterAssetsAction
 
                         Select::make('site_id')
                             ->label(__('assets::filament/resources/asset.actions.bulk-register.fields.site'))
-                            ->relationship(
-                                'currentSite',
-                                'full_name',
-                                modifyQueryUsing: fn (Builder $query, Get $get) => $query
-                                    ->where('is_active', true)
-                                    ->where(owned_by_company($get('company_id')))
-                                    ->when(
-                                        $get('initial_placement') === 'site_asset',
-                                        fn (Builder $q) => $q->where('usage_type', AssetSiteUsage::AssetLocation),
-                                        fn (Builder $q) => $q->where('usage_type', AssetSiteUsage::CustodyZone),
-                                    )
-                                    ->orderBy('full_name'),
-                            )
+                            ->options(fn (Get $get): array => static::siteOptions(
+                                (int) ($get('company_id') ?: current_company_id() ?: 0),
+                                $get('initial_placement') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone,
+                            ))
                             ->searchable()
-                            ->preload()
                             ->live()
                             ->visible(fn (Get $get): bool => in_array($get('initial_placement'), ['site_asset', 'employee_custody']))
                             ->required(fn (Get $get): bool => $get('initial_placement') === 'site_asset' || ($get('initial_placement') === 'employee_custody' && (bool) app(AssetSettings::class)->require_site_on_custody))
@@ -230,6 +222,15 @@ class BulkRegisterAssetsAction
                                 $schema,
                                 $get('initial_placement') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone,
                             ))
+                            ->createOptionUsing(function (array $data, Get $get): int {
+                                $usage = $get('initial_placement') === 'site_asset' ? AssetSiteUsage::AssetLocation : AssetSiteUsage::CustodyZone;
+
+                                return AssetSite::query()->create([
+                                    ...$data,
+                                    'company_id' => $data['company_id'] ?? $get('company_id') ?: current_company_id(),
+                                    'usage_type' => $usage,
+                                ])->id;
+                            })
                             ->createOptionAction(fn ($action) => $action
                                 ->visible(fn (): bool => AssetSiteResource::canCreate())
                                 ->authorize(fn (): bool => AssetSiteResource::canCreate()))
@@ -237,15 +238,9 @@ class BulkRegisterAssetsAction
 
                         Select::make('employee_id')
                             ->label(__('assets::filament/resources/asset.actions.bulk-register.fields.employee'))
-                            ->relationship(
-                                'currentEmployee',
-                                'name',
-                                modifyQueryUsing: fn (Builder $query, Get $get) => $query
-                                    ->where('is_active', true)
-                                    ->where(owned_by_company($get('company_id'))),
-                            )
+                            ->getSearchResultsUsing(fn (string $search, Get $get): array => static::searchEmployeeOptions($search, (int) ($get('company_id') ?: current_company_id() ?: 0)))
+                            ->getOptionLabelUsing(fn (mixed $value, Get $get): ?string => static::resolveEmployeeOptionLabel($value, (int) ($get('company_id') ?: current_company_id() ?: 0)))
                             ->searchable()
-                            ->preload()
                             ->visible(fn (Get $get): bool => $get('initial_placement') === 'employee_custody')
                             ->required(fn (Get $get): bool => $get('initial_placement') === 'employee_custody')
                             ->columnSpanFull(),
@@ -297,6 +292,8 @@ class BulkRegisterAssetsAction
                                     ->table([
                                         TableColumn::make('serial_no')
                                             ->label(__('assets::filament/resources/asset.actions.bulk-register.fields.serial-no')),
+                                        TableColumn::make('secondary_serial_no')
+                                            ->label(__('assets::filament/resources/asset.form.sections.general.fields.secondary-serial-no')),
                                         TableColumn::make('asset_tag')
                                             ->label(__('assets::filament/resources/asset.actions.bulk-register.fields.asset-tag')),
                                         TableColumn::make('condition')
@@ -307,6 +304,9 @@ class BulkRegisterAssetsAction
                                     ->schema([
                                         TextInput::make('serial_no')
                                             ->required()
+                                            ->distinct(),
+                                        TextInput::make('secondary_serial_no')
+                                            ->maxLength(255)
                                             ->distinct(),
                                         TextInput::make('asset_tag')
                                             ->placeholder(fn (): ?string => app(AssetSettings::class)->auto_generate_tag

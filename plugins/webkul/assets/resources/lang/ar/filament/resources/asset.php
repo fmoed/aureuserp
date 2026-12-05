@@ -3,11 +3,9 @@
 return [
     'title'        => 'الأصل',
     'plural-title' => 'الأصول',
-
-    'navigation' => [
+    'navigation'   => [
         'title' => 'الأصول',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -22,10 +20,13 @@ return [
                     'asset-tag-help'             => 'رمز تعريفي فريد للأصل داخل الشركة.',
                     'asset-tag-auto-placeholder' => 'AST-XXXXX (توليد تلقائي)',
                     'serial-no'                  => 'الرقم التسلسلي',
+                    'secondary-serial-no'        => 'الرقم التسلسلي الثانوي (IMEI / MAC)',
                     'model'                      => 'الموديل',
                     'category'                   => 'الفئة',
                     'condition'                  => 'الحالة الفنية',
                     'cost'                       => 'التكلفة',
+                    'accounting-treatment'       => 'المعالجة المحاسبية',
+                    'accounting-treatment-help'  => 'الأصول المُرسملة تدخل سجل الأصول الثابتة؛ أما غير المُرسملة فتُتتبع للعهدة والجرد التشغيلي فقط.',
                     'purchase-date'              => 'تاريخ الشراء',
                     'warranty-until'             => 'الضمان حتى',
                     'warehouse'                  => 'المخزن / المستودع',
@@ -36,12 +37,11 @@ return [
                         'site-asset'       => 'تركيب في موقع أصول ثابتة',
                         'employee-custody' => 'تسليم كعهدة موظف',
                     ],
-                    'current-site'               => 'الموقع',
-                    'current-employee'           => 'الموظف',
-                    'note'                       => 'ملاحظات',
+                    'current-site'     => 'الموقع',
+                    'current-employee' => 'الموظف',
+                    'note'             => 'ملاحظات',
                 ],
             ],
-
             'settings' => [
                 'title'  => 'الإعدادات',
                 'fields' => [
@@ -50,30 +50,30 @@ return [
             ],
         ],
     ],
-
     'table' => [
         'columns' => [
-            'asset-tag'        => 'رمز الأصل',
-            'name'             => 'اسم الأصل',
-            'product'          => 'المنتج',
-            'product-type'     => 'نوع المنتج',
-            'quantity'         => 'الكمية',
-            'model'            => 'الموديل',
-            'serial-no'        => 'الرقم التسلسلي',
-            'category'         => 'الفئة',
-            'status'           => 'حالة الأصل',
-            'condition'        => 'الحالة الفنية',
-            'holder'           => 'العهدة الحالية',
-            'warehouse'        => 'المخزن / المستودع',
-            'current-employee' => 'الموظف الحالي',
-            'current-site'     => 'موقع العهدة الحالي',
-            'cost'             => 'التكلفة',
-            'company'          => 'الشركة',
-            'deleted-at'       => 'تاريخ الأرشفة',
-            'created-at'       => 'تاريخ الإنشاء',
-            'updated-at'       => 'تاريخ التحديث',
+            'asset-tag'            => 'رمز الأصل',
+            'name'                 => 'اسم الأصل',
+            'product'              => 'المنتج',
+            'product-type'         => 'نوع المنتج',
+            'tracking-mode'        => 'آلية التتبع',
+            'accounting-treatment' => 'المعالجة المحاسبية',
+            'quantity'             => 'الكمية',
+            'model'                => 'الموديل',
+            'serial-no'            => 'الرقم التسلسلي',
+            'category'             => 'الفئة',
+            'status'               => 'حالة الأصل',
+            'condition'            => 'الحالة الفنية',
+            'holder'               => 'العهدة الحالية',
+            'warehouse'            => 'المخزن / المستودع',
+            'current-employee'     => 'الموظف الحالي',
+            'current-site'         => 'موقع العهدة الحالي',
+            'cost'                 => 'التكلفة',
+            'company'              => 'الشركة',
+            'deleted-at'           => 'تاريخ الأرشفة',
+            'created-at'           => 'تاريخ الإنشاء',
+            'updated-at'           => 'تاريخ التحديث',
         ],
-
         'groups' => [
             'product'          => 'المنتج / الموديل',
             'category'         => 'الفئة',
@@ -83,23 +83,23 @@ return [
             'current-employee' => 'الموظف الحالي',
             'current-site'     => 'موقع العهدة الحالي',
         ],
-
         'filters' => [
-            'status'              => 'حالة الأصل',
-            'condition'           => 'الحالة الفنية',
-            'category'            => 'الفئة',
-            'current-holder-type' => 'نوع العهدة',
-            'current-employee'    => 'الموظف الحالي',
-            'department'          => 'القسم',
-            'warehouse'           => 'المخزن / المستودع',
-            'current-site'        => 'موقع العهدة الحالي',
-            'site-usage-type'     => 'طبيعة استخدام الموقع',
-            'site-type'           => 'نوع موقع العهدة',
-            'product'             => 'المنتج',
-            'product-type'        => 'نوع المنتج',
-            'company'             => 'الشركة',
+            'status'               => 'حالة الأصل',
+            'condition'            => 'الحالة الفنية',
+            'category'             => 'الفئة',
+            'current-holder-type'  => 'نوع العهدة',
+            'current-employee'     => 'الموظف الحالي',
+            'department'           => 'القسم',
+            'warehouse'            => 'المخزن / المستودع',
+            'current-site'         => 'موقع العهدة الحالي',
+            'site-usage-type'      => 'طبيعة استخدام الموقع',
+            'site-type'            => 'نوع موقع العهدة',
+            'product'              => 'المنتج',
+            'product-type'         => 'نوع المنتج',
+            'tracking-mode'        => 'آلية التتبع',
+            'accounting-treatment' => 'المعالجة المحاسبية',
+            'company'              => 'الشركة',
         ],
-
         'actions' => [
             'edit' => [
                 'notification' => [
@@ -115,26 +115,35 @@ return [
                 ],
             ],
         ],
-
         'toolbar-actions' => [
             'export' => [
                 'label' => 'تصدير',
             ],
         ],
     ],
-
     'actions' => [
+        'print-labels' => [
+            'label'         => 'طباعة الملصقات',
+            'bulk-label'    => 'طباعة الملصقات المحددة',
+            'modal-heading' => 'طباعة ملصقات الباركود',
+            'submit'        => 'تنزيل ملصقات PDF',
+            'fields'        => [
+                'copies'      => 'عدد الملصقات',
+                'copies-help' => 'عدد النسخ المراد طباعتها على ورق A4.',
+            ],
+        ],
         'issue' => [
             'label' => 'تسليم عهدة',
             'modal' => [
-                'heading'                => 'تسليم عهدة أصل',
-                'description'            => 'تسليم الأصل لموظف أو موقع.',
-                'consumable-description' => 'الرصيد المتاح: :quantity وحدة. تُخصم الكميات من هذه الدفعة عند الصرف.',
-                'submit'                 => 'تأكيد التسليم',
+                'heading'                    => 'تسليم عهدة أصل',
+                'description'                => 'تسليم الأصل لموظف أو موقع.',
+                'consumable-description'     => 'الرصيد المتاح: :quantity وحدة. تُخصم الكميات من هذه الدفعة عند الصرف.',
+                'quantity-asset-description' => 'الرصيد المتاح: :quantity وحدة. تبقى الكميات المصروفة متتبعة كعهدة قابلة للاسترداد.',
+                'submit'                     => 'تأكيد التسليم',
             ],
             'fields' => [
-                'allocation-mode'    => 'خيار التخصيص',
-                'allocation-modes'   => [
+                'allocation-mode'  => 'خيار التخصيص',
+                'allocation-modes' => [
                     'employee-custody' => 'عهدة موظف',
                     'site-asset'       => 'أصل موقع ثابت',
                 ],
@@ -159,7 +168,6 @@ return [
                 'body'  => 'تم تسليم عهدة الأصل بنجاح.',
             ],
         ],
-
         'transfer' => [
             'label' => 'نقل عهدة',
             'modal' => [
@@ -167,9 +175,15 @@ return [
                 'description' => 'نقل الأصل إلى موظف أو موقع جديد.',
                 'submit'      => 'تأكيد النقل',
             ],
+            'sections' => [
+                'assignment' => 'تعيين المستلم الجديد',
+                'handover'   => 'تفاصيل وتوثيق التسليم',
+            ],
             'fields' => [
-                'allocation-mode'    => 'خيار التخصيص',
-                'allocation-modes'   => [
+                'quantity'         => 'الكمية المراد نقلها',
+                'quantity-help'    => 'انقل كامل الكمية أو جزءاً منها إلى مستلم جديد.',
+                'allocation-mode'  => 'خيار التخصيص',
+                'allocation-modes' => [
                     'employee-custody' => 'عهدة موظف',
                     'site-asset'       => 'أصل موقع ثابت',
                 ],
@@ -190,7 +204,6 @@ return [
                 'body'  => 'تم نقل عهدة الأصل بنجاح.',
             ],
         ],
-
         'return' => [
             'label' => 'استلام / إرجاع للمخزن',
             'modal' => [
@@ -199,6 +212,8 @@ return [
                 'submit'      => 'تأكيد الاستلام',
             ],
             'fields' => [
+                'quantity'           => 'الكمية المرتجعة',
+                'quantity-help'      => 'أعد كامل الكمية أو جزءاً منها إلى المخزن.',
                 'condition-in'       => 'الحالة الفنية عند الاستلام',
                 'ended-at'           => 'تاريخ ووقت الاستلام',
                 'warehouse'          => 'المخزن المستلم',
@@ -210,7 +225,6 @@ return [
                 'body'  => 'تم استلام الأصل وإرجاعه إلى المخزن بنجاح.',
             ],
         ],
-
         'scrap' => [
             'label' => 'إتلاف',
             'modal' => [
@@ -219,16 +233,17 @@ return [
                 'submit'      => 'تأكيد الإتلاف',
             ],
             'fields' => [
-                'ended-at'    => 'تاريخ ووقت الإتلاف',
-                'note'        => 'سبب الإتلاف',
-                'attachments' => 'مرفقات التخريد',
+                'quantity'      => 'الكمية التالفة',
+                'quantity-help' => 'حدد عدد الوحدات المراد تسجيلها كتالفة.',
+                'ended-at'      => 'تاريخ ووقت الإتلاف',
+                'note'          => 'سبب الإتلاف',
+                'attachments'   => 'مرفقات التخريد',
             ],
             'notification' => [
                 'title' => 'تم إتلاف الأصل',
                 'body'  => 'تم تغيير حالة الأصل إلى مُتلف.',
             ],
         ],
-
         'mark-lost' => [
             'label' => 'تسجيل مفقود',
             'modal' => [
@@ -237,16 +252,17 @@ return [
                 'submit'      => 'تأكيد الفقدان',
             ],
             'fields' => [
-                'ended-at'    => 'تاريخ ووقت البلاغ',
-                'note'        => 'تفاصيل الفقدان والتحقيق',
-                'attachments' => 'مرفقات البلاغ',
+                'quantity'      => 'الكمية المفقودة',
+                'quantity-help' => 'حدد عدد الوحدات المراد تسجيلها كمفقودة.',
+                'ended-at'      => 'تاريخ ووقت البلاغ',
+                'note'          => 'تفاصيل الفقدان والتحقيق',
+                'attachments'   => 'مرفقات البلاغ',
             ],
             'notification' => [
                 'title' => 'تم تسجيل الأصل كمفقود',
                 'body'  => 'تم تغيير حالة الأصل إلى مفقود.',
             ],
         ],
-
         'bulk-register' => [
             'label' => 'تسجيل وحدات بالجملة',
             'modal' => [
@@ -260,42 +276,45 @@ return [
                 'preview' => 'معاينة التحقق المباشر',
             ],
             'fields' => [
-                'company'             => 'الشركة',
-                'product'             => 'المنتج / الموديل',
-                'name'                => 'اسم الأصل',
-                'model'               => 'الموديل',
-                'category'            => 'الفئة',
-                'condition'           => 'الحالة الفنية الابتدائية',
-                'cost'                => 'تكلفة الوحدة',
-                'purchase-date'       => 'تاريخ الشراء',
-                'warranty-until'      => 'الضمان حتى',
-                'warehouse'           => 'المخزن / المستودع',
-                'warehouse-help'      => 'المخزن الفعلي في نظام المخزون الذي تُحفظ فيه الأصول المتاحة المسجلة.',
-                'initial-placement'   => 'التوجيه المباشر الأولي',
-                'placements'          => [
+                'company'                   => 'الشركة',
+                'product'                   => 'المنتج / الموديل',
+                'name'                      => 'اسم الأصل',
+                'model'                     => 'الموديل',
+                'category'                  => 'الفئة',
+                'condition'                 => 'الحالة الفنية الابتدائية',
+                'cost'                      => 'تكلفة الوحدة',
+                'purchase-date'             => 'تاريخ الشراء',
+                'warranty-until'            => 'الضمان حتى',
+                'accounting-treatment'      => 'المعالجة المحاسبية',
+                'accounting-treatment-help' => 'اتركه فارغاً للتحديد التلقائي من المنتج وحد الرسملة.',
+                'accounting-treatment-auto' => 'تلقائي (المنتج / حد الرسملة)',
+                'warehouse'                 => 'المخزن / المستودع',
+                'warehouse-help'            => 'المخزن الفعلي في نظام المخزون الذي تُحفظ فيه الأصول المتاحة المسجلة.',
+                'initial-placement'         => 'التوجيه المباشر الأولي',
+                'placements'                => [
                     'warehouse'        => 'إيداع في مخزن أصول',
                     'site-asset'       => 'تركيب في موقع أصول ثابتة',
                     'employee-custody' => 'تسليم كعهدة موظف',
                 ],
-                'site'                => 'الموقع',
-                'employee'            => 'الموظف',
-                'attachments'         => 'مرفقات التسليم / العهدة',
-                'note'                => 'ملاحظات الدفعة',
-                'tracking-mode'       => 'نمط التتبع',
-                'modes'               => [
-                    'with-serials'    => 'وحدات مرقمة (تتبع بالرقم التسلسلي)',
-                    'without-serials' => 'وحدات غير مرقمة (أثاث، كراسي، عدد يدوية)',
+                'site'          => 'الموقع',
+                'employee'      => 'الموظف',
+                'attachments'   => 'مرفقات التسليم / العهدة',
+                'note'          => 'ملاحظات الدفعة',
+                'tracking-mode' => 'نمط التتبع',
+                'modes'         => [
+                    'with-serials'    => 'وحدات بأرقام تسلسلية',
+                    'without-serials' => 'وحدات برموز أصل فقط',
                 ],
-                'serials-raw'         => 'قائمة الأرقام التسلسلية (سطر لكل رقم أو مفصولة بفواصل)',
-                'serials-raw-help'    => 'الصق الأرقام التسلسلية: رقم تسلسلي لكل سطر أو رمز_أصل,رقم_تسلسلي.',
-                'parse-to-table'      => 'تحويل إلى جدول الوحدات',
-                'items'               => 'بيانات الوحدات',
-                'serial-no'           => 'الرقم التسلسلي',
-                'asset-tag'           => 'كود الأصل',
-                'quantity'            => 'الكمية المراد توليدها',
-                'tags-raw'            => 'رموز الأصول المطبوعة مسبقًا',
-                'tags-raw-help'       => 'رمز أصل لكل سطر للوحدات غير المرقمة.',
-                'unit-note'           => 'ملاحظة الوحدة',
+                'serials-raw'      => 'قائمة الأرقام التسلسلية (سطر لكل رقم أو مفصولة بفواصل)',
+                'serials-raw-help' => 'الصق الأرقام التسلسلية: رقم تسلسلي لكل سطر أو رمز_أصل,رقم_تسلسلي.',
+                'parse-to-table'   => 'تحويل إلى جدول الوحدات',
+                'items'            => 'بيانات الوحدات',
+                'serial-no'        => 'الرقم التسلسلي',
+                'asset-tag'        => 'رمز الأصل',
+                'quantity'         => 'الكمية المراد توليدها',
+                'tags-raw'         => 'رموز الأصول المطبوعة مسبقًا',
+                'tags-raw-help'    => 'رمز أصل لكل سطر للوحدات غير المرقمة.',
+                'unit-note'        => 'ملاحظة الوحدة',
             ],
             'preview' => [
                 'valid'      => ':count وحدات صالحة للتسجيل',
@@ -308,23 +327,23 @@ return [
             ],
         ],
     ],
-
     'infolist' => [
         'sections' => [
             'identity' => [
                 'title'   => 'هوية الأصل',
                 'entries' => [
-                    'asset-tag' => 'رمز الأصل',
-                    'name'      => 'اسم الأصل',
-                    'product'   => 'المنتج',
-                    'model'     => 'الموديل',
-                    'category'  => 'الفئة',
-                    'serial-no' => 'الرقم التسلسلي',
-                    'status'    => 'حالة الأصل',
-                    'condition' => 'الحالة الفنية',
+                    'asset-tag'     => 'رمز الأصل',
+                    'parent-asset'  => 'الدفعة الأم',
+                    'tracking-mode' => 'آلية التتبع',
+                    'name'          => 'اسم الأصل',
+                    'product'       => 'المنتج',
+                    'model'         => 'الموديل',
+                    'category'      => 'الفئة',
+                    'serial-no'     => 'الرقم التسلسلي',
+                    'status'        => 'حالة الأصل',
+                    'condition'     => 'الحالة الفنية',
                 ],
             ],
-
             'custody' => [
                 'title'   => 'العهدة الحالية',
                 'entries' => [
@@ -337,9 +356,9 @@ return [
                     'issued-at'          => 'تاريخ التسليم',
                     'expected-return-at' => 'تاريخ الإرجاع المتوقع',
                     'custody-note'       => 'ملاحظة العهدة',
+                    'held-quantity'      => 'الكمية في العهدة',
                 ],
             ],
-
             'acquisition' => [
                 'title'   => 'الشراء والبيانات المالية',
                 'entries' => [
@@ -348,16 +367,15 @@ return [
                     'warranty-until' => 'تاريخ انتهاء الضمان',
                     'cost'           => 'التكلفة',
                     'creator'        => 'أنشئ بواسطة',
+                    'unit-cost'      => 'تكلفة الوحدة',
                 ],
             ],
-
             'notes' => [
                 'title'   => 'الملاحظات',
                 'entries' => [
                     'note' => 'الملاحظات',
                 ],
             ],
-
             'audit' => [
                 'title'   => 'سجل التدقيق',
                 'entries' => [
@@ -367,7 +385,6 @@ return [
             ],
         ],
     ],
-
     'relation-manager' => [
         'assignments' => [
             'title'   => 'سجل الحركات والعهدة',
@@ -396,7 +413,6 @@ return [
             ],
         ],
     ],
-
     'pages' => [
         'list' => [
             'header-actions' => [
@@ -409,16 +425,18 @@ return [
                 ],
             ],
             'tabs' => [
-                'all'            => 'الكل',
-                'available'      => 'متاح',
-                'consumables'    => 'المستهلكات',
-                'site-assets'    => 'أصول المواقع الثابتة',
-                'with-employees' => 'عهدة موظفين',
-                'at-sites'       => 'عهدة مواقع',
-                'in-the-field'   => 'في الميدان',
-                'overdue-return' => 'متأخر الإرجاع',
-                'scrapped-lost'  => 'مُتلف / مفقود',
-                'archived'       => 'المؤرشفة',
+                'all'             => 'الكل',
+                'available'       => 'متاح',
+                'quantity-assets' => 'أصول مستديمة بالكمية',
+                'consumables'     => 'أصناف مستهلكة',
+                'site-assets'     => 'أصول المواقع الثابتة',
+                'with-employees'  => 'عهدة موظفين',
+                'at-sites'        => 'عهدة مواقع',
+                'in-the-field'    => 'في الميدان',
+                'overdue-return'  => 'متأخر الإرجاع',
+                'scrapped-lost'   => 'مُتلف / مفقود',
+                'archived'        => 'المؤرشفة',
+                'held'            => 'في العهدة',
             ],
         ],
         'create' => [

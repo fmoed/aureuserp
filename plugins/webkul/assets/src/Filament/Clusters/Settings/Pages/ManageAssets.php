@@ -115,6 +115,12 @@ class ManageAssets extends SettingsPage
                         Toggle::make('require_serial_by_default')
                             ->label(__('assets::filament/pages/manage-assets.form.fields.require-serial-by-default'))
                             ->helperText(__('assets::filament/pages/manage-assets.form.helpers.require-serial-by-default')),
+                        TextInput::make('capitalization_threshold')
+                            ->label(__('assets::filament/pages/manage-assets.form.fields.capitalization-threshold'))
+                            ->helperText(__('assets::filament/pages/manage-assets.form.helpers.capitalization-threshold'))
+                            ->numeric()
+                            ->minValue(0)
+                            ->nullable(),
                     ])
                     ->columns(2),
             ]);

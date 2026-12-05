@@ -37,7 +37,6 @@ class ProductsTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -50,6 +49,11 @@ class ProductsTable
 
                 TextColumn::make('type')
                     ->label(__('assets::filament/resources/product.table.columns.type'))
+                    ->badge()
+                    ->sortable(),
+
+                TextColumn::make('tracking_mode')
+                    ->label(__('assets::filament/resources/product.table.columns.tracking-mode'))
                     ->badge()
                     ->sortable(),
 
@@ -68,7 +72,7 @@ class ProductsTable
 
                 TextColumn::make('cost')
                     ->label(__('assets::filament/resources/product.table.columns.cost'))
-                    ->numeric(decimalPlaces: 2)
+                    ->money()
                     ->sortable(),
 
                 TextColumn::make('assets_count')
@@ -81,7 +85,7 @@ class ProductsTable
 
                 TextColumn::make('available_assets_count')
                     ->label(__('assets::filament/resources/product.table.columns.available-assets-count'))
-                    ->sum(['assets as available_assets_count' => fn (Builder $query) => $query->where('status', AssetStatus::Available)], 'quantity')
+                    ->sum(['assets as available_assets_count' => fn (Builder $query) => $query->where('status', AssetStatus::Available)], 'available_quantity')
                     ->numeric(decimalPlaces: 0)
                     ->default(0)
                     ->sortable()
@@ -90,7 +94,7 @@ class ProductsTable
 
                 TextColumn::make('held_assets_count')
                     ->label(__('assets::filament/resources/product.table.columns.held-assets-count'))
-                    ->sum(['assets as held_assets_count' => fn (Builder $query) => $query->where('status', AssetStatus::Held)], 'quantity')
+                    ->sum('custodies as held_assets_count', 'quantity')
                     ->numeric(decimalPlaces: 0)
                     ->default(0)
                     ->sortable()
@@ -108,7 +112,7 @@ class ProductsTable
                 TextColumn::make('assets_sum_cost')
                     ->label(__('assets::filament/resources/product.table.columns.total-cost'))
                     ->sum('assets', 'cost')
-                    ->numeric(decimalPlaces: 2)
+                    ->money()
                     ->placeholder('0.00')
                     ->sortable()
                     ->toggleable(),
@@ -231,7 +235,7 @@ class ProductsTable
                             }
                         }),
                     RestoreBulkAction::make(),
-                    AssetProductExporter::configureExportAction(ExportBulkAction::make()
+                    ExportBulkAction::make()
                         ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                         ->icon('heroicon-o-arrow-up-tray')
                         ->exporter(AssetProductExporter::class)
@@ -239,9 +243,9 @@ class ProductsTable
                         ->modalWidth('2xl')
                         ->chunkSize(250)
                         ->visible(fn (): bool => ProductResource::canViewAny())
-                        ->authorize(fn (): bool => ProductResource::canViewAny())),
+                        ->authorize(fn (): bool => ProductResource::canViewAny()),
                 ]),
-                AssetProductExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetProductExporter::class)
@@ -249,7 +253,7 @@ class ProductsTable
                     ->modalWidth('2xl')
                     ->chunkSize(250)
                     ->visible(fn (): bool => ProductResource::canViewAny())
-                    ->authorize(fn (): bool => ProductResource::canViewAny())),
+                    ->authorize(fn (): bool => ProductResource::canViewAny()),
             ]);
     }
 }

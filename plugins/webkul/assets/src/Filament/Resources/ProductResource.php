@@ -7,6 +7,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Webkul\Asset\Filament\Clusters\Configurations;
 use Webkul\Asset\Filament\Resources\ProductResource\Pages\CreateProduct;
 use Webkul\Asset\Filament\Resources\ProductResource\Pages\EditProduct;
 use Webkul\Asset\Filament\Resources\ProductResource\Pages\ListProducts;
@@ -16,13 +17,12 @@ use Webkul\Asset\Filament\Resources\ProductResource\Schemas\ProductForm;
 use Webkul\Asset\Filament\Resources\ProductResource\Schemas\ProductInfolist;
 use Webkul\Asset\Filament\Resources\ProductResource\Tables\ProductsTable;
 use Webkul\Asset\Models\AssetProduct;
-use Webkul\Support\Enums\NavigationGroup;
 
 class ProductResource extends Resource
 {
     protected static ?string $model = AssetProduct::class;
 
-    protected static ?string $slug = 'assets/products';
+    protected static ?string $slug = 'products';
 
     protected static ?string $recordTitleAttribute = 'name';
 
@@ -30,9 +30,11 @@ class ProductResource extends Resource
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-shopping-bag';
 
-    public static function getNavigationGroup(): NavigationGroup
+    protected static ?string $cluster = Configurations::class;
+
+    public static function getNavigationGroup(): string
     {
-        return NavigationGroup::Assets;
+        return __('assets::filament/clusters/configurations.groups.products');
     }
 
     public static function getNavigationLabel(): string

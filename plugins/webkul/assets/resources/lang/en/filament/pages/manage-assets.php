@@ -1,13 +1,11 @@
 <?php
 
 return [
-    'title' => 'Asset Settings',
-
+    'title'      => 'Asset Settings',
     'navigation' => [
         'title' => 'Assets & Tagging',
         'group' => 'Assets',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -53,6 +51,10 @@ return [
             'require-attachments-on-termination'      => 'Require Attachments on Termination',
             'restrict-termination-to-managers'        => 'Restrict Termination to Managers',
             'termination-approval-cost-threshold'     => 'Termination Cost Approval Threshold',
+            'capitalization-threshold'                => 'Capitalization Threshold',
+            'custody-document-prefix'                 => 'Custody Document Prefix',
+            'custody-document-padding'                => 'Custody Document Number Padding',
+            'custody-receipt-terms'                   => 'Printed Custody Receipt Terms',
         ],
         'helpers' => [
             'tag-prefix'                              => 'Prefix used when auto-generating asset identification tags (e.g. AST-).',
@@ -79,9 +81,9 @@ return [
             'require-attachments-on-termination'      => 'Enforce uploading official approval or disposal documentation when scrapping or marking an asset lost.',
             'restrict-termination-to-managers'        => 'Require Group or Global manager permissions to scrap or declare assets lost.',
             'termination-approval-cost-threshold'     => 'Assets with acquisition cost below this threshold can be scrapped by officers without manager approval. Leave empty for all amounts.',
+            'capitalization-threshold'                => 'Minimum acquisition cost to automatically classify durable assets as Capitalized Fixed Assets. Leave empty to disable cost-based auto-classification.',
         ],
     ],
-
     'warnings' => [
         'site-assets-held' => 'Cannot disable site assets while active assets are currently deployed to fixed sites.',
     ],

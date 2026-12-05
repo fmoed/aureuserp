@@ -17,7 +17,6 @@ use Webkul\Asset\Filament\Resources\AssetResource;
 use Webkul\Asset\Filament\Resources\ProductResource;
 use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetProduct;
-use Webkul\Asset\Models\AssetSite;
 
 class ProductAssetsRelationManager extends RelationManager
 {
@@ -47,8 +46,9 @@ class ProductAssetsRelationManager extends RelationManager
         $owner = $this->getOwnerRecord();
 
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['warehouse', 'currentEmployee', 'currentSite']))
+            ->modifyQueryUsing(fn (Builder $query) => $query
+                ->with(['warehouse', 'product'])
+                ->withSum('custodies', 'quantity'))
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -72,10 +72,14 @@ class ProductAssetsRelationManager extends RelationManager
                     ->badge()
                     ->sortable(),
 
-                TextColumn::make('quantity')
-                    ->label(__('assets::filament/resources/asset.table.columns.quantity'))
-                    ->numeric(decimalPlaces: 0)
+                TextColumn::make('available_quantity')
+                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.available-quantity'))
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
                     ->sortable(),
+
+                TextColumn::make('held_quantity')
+                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.held-quantity'))
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state)),
 
                 TextColumn::make('condition')
                     ->label(__('assets::filament/resources/asset.table.columns.condition'))
@@ -84,22 +88,12 @@ class ProductAssetsRelationManager extends RelationManager
 
                 TextColumn::make('cost')
                     ->label(__('assets::filament/resources/asset.table.columns.cost'))
-                    ->numeric(decimalPlaces: 2)
+                    ->money()
                     ->sortable()
                     ->toggleable(),
 
                 TextColumn::make('warehouse.name')
                     ->label(__('assets::filament/resources/asset.table.columns.warehouse'))
-                    ->placeholder('—')
-                    ->sortable(),
-
-                TextColumn::make('currentEmployee.name')
-                    ->label(__('assets::filament/resources/asset.table.columns.current-employee'))
-                    ->placeholder('—')
-                    ->sortable(),
-
-                TextColumn::make('currentSite.full_name')
-                    ->label(__('assets::filament/resources/asset.table.columns.current-site'))
                     ->placeholder('—')
                     ->sortable(),
             ])
@@ -118,31 +112,14 @@ class ProductAssetsRelationManager extends RelationManager
                     ->label(__('assets::filament/resources/asset.table.filters.warehouse'))
                     ->relationship('warehouse', 'name')
                     ->searchable()
-                    ->preload()
                     ->multiple(),
-
-                SelectFilter::make('current_employee_id')
-                    ->label(__('assets::filament/resources/asset.table.filters.current-employee'))
-                    ->relationship('currentEmployee', 'name')
-                    ->searchable()
-                    ->multiple(),
-
-                SelectFilter::make('current_site_id')
-                    ->label(__('assets::filament/resources/asset.table.filters.current-site'))
-                    ->relationship('currentSite', 'full_name')
-                    ->searchable()
-                    ->preload()
-                    ->multiple()
-                    ->query(fn (Builder $query, array $data): Builder => filled($data['values'] ?? $data['value'] ?? null)
-                        ? AssetSite::applySubtreeFilter($query, $data['values'] ?? $data['value'], 'current_site_id')
-                        : $query),
             ])
             ->recordActions([
                 ViewAction::make()
                     ->url(fn (Asset $record): string => AssetResource::getUrl('view', ['record' => $record])),
             ])
             ->toolbarActions([
-                AssetExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetExporter::class)
@@ -152,7 +129,7 @@ class ProductAssetsRelationManager extends RelationManager
                     ->options(['context' => $owner instanceof AssetProduct ? $owner->name : null])
                     ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetExporter::applyExportOptions($query, $options))
                     ->visible(fn (): bool => AssetResource::canViewAny())
-                    ->authorize(fn (): bool => AssetResource::canViewAny())),
+                    ->authorize(fn (): bool => AssetResource::canViewAny()),
             ]);
     }
 }

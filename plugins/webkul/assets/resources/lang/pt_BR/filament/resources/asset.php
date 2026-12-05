@@ -3,11 +3,9 @@
 return [
     'title'        => 'Ativo da Empresa',
     'plural-title' => 'Ativos da Empresa',
-
-    'navigation' => [
+    'navigation'   => [
         'title' => 'Ativos',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -22,10 +20,13 @@ return [
                     'asset-tag-help'             => 'Código identificador único para o ativo dentro da empresa.',
                     'asset-tag-auto-placeholder' => 'AST-XXXXX (Gerado automaticamente)',
                     'serial-no'                  => 'Número de Série',
+                    'secondary-serial-no'        => 'Número de série secundário (IMEI / MAC)',
                     'model'                      => 'Modelo',
                     'category'                   => 'Categoria',
                     'condition'                  => 'Condição',
                     'cost'                       => 'Custo',
+                    'accounting-treatment'       => 'Tratamento Contábil',
+                    'accounting-treatment-help'  => 'Ativos capitalizados pertencem ao registro de imobilizado; itens lançados como despesa são rastreados apenas para custódia e inventário.',
                     'purchase-date'              => 'Data de Compra',
                     'warranty-until'             => 'Garantia Até',
                     'warehouse'                  => 'Armazém',
@@ -36,12 +37,11 @@ return [
                         'site-asset'       => 'Ativo de local fixo',
                         'employee-custody' => 'Custódia do funcionário',
                     ],
-                    'current-site'               => 'Local',
-                    'current-employee'           => 'Funcionário',
-                    'note'                       => 'Notas',
+                    'current-site'     => 'Local',
+                    'current-employee' => 'Funcionário',
+                    'note'             => 'Notas',
                 ],
             ],
-
             'settings' => [
                 'title'  => 'Configurações',
                 'fields' => [
@@ -50,30 +50,30 @@ return [
             ],
         ],
     ],
-
     'table' => [
         'columns' => [
-            'asset-tag'        => 'Código do Ativo',
-            'name'             => 'Nome do Ativo',
-            'product'          => 'Produto',
-            'product-type'     => 'Tipo de Produto',
-            'quantity'         => 'Quantidade',
-            'model'            => 'Modelo',
-            'serial-no'        => 'Nº de Série',
-            'category'         => 'Categoria',
-            'status'           => 'Status',
-            'condition'        => 'Condição',
-            'holder'           => 'Custódia Atual',
-            'warehouse'        => 'Armazém',
-            'current-employee' => 'Funcionário Atual',
-            'current-site'     => 'Local Atual',
-            'cost'             => 'Custo',
-            'company'          => 'Empresa',
-            'deleted-at'       => 'Arquivado em',
-            'created-at'       => 'Criado em',
-            'updated-at'       => 'Atualizado em',
+            'asset-tag'            => 'Código do Ativo',
+            'name'                 => 'Nome do Ativo',
+            'product'              => 'Produto',
+            'product-type'         => 'Tipo de Produto',
+            'tracking-mode'        => 'Modo de Rastreamento',
+            'accounting-treatment' => 'Tratamento Contábil',
+            'quantity'             => 'Quantidade',
+            'model'                => 'Modelo',
+            'serial-no'            => 'Nº de Série',
+            'category'             => 'Categoria',
+            'status'               => 'Status',
+            'condition'            => 'Condição',
+            'holder'               => 'Custódia Atual',
+            'warehouse'            => 'Armazém',
+            'current-employee'     => 'Funcionário Atual',
+            'current-site'         => 'Local Atual',
+            'cost'                 => 'Custo',
+            'company'              => 'Empresa',
+            'deleted-at'           => 'Arquivado em',
+            'created-at'           => 'Criado em',
+            'updated-at'           => 'Atualizado em',
         ],
-
         'groups' => [
             'product'          => 'Produto / Modelo',
             'category'         => 'Categoria',
@@ -83,23 +83,23 @@ return [
             'current-employee' => 'Funcionário Atual',
             'current-site'     => 'Local Atual',
         ],
-
         'filters' => [
-            'status'              => 'Status',
-            'condition'           => 'Condição',
-            'category'            => 'Categoria',
-            'current-holder-type' => 'Tipo de Custódia',
-            'current-employee'    => 'Funcionário Atual',
-            'department'          => 'Departamento',
-            'warehouse'           => 'Armazém',
-            'current-site'        => 'Local Atual',
-            'site-usage-type'     => 'Uso do local',
-            'site-type'           => 'Tipo de local',
-            'product'             => 'Produto',
-            'product-type'        => 'Tipo de Produto',
-            'company'             => 'Empresa',
+            'status'               => 'Status',
+            'condition'            => 'Condição',
+            'category'             => 'Categoria',
+            'current-holder-type'  => 'Tipo de Custódia',
+            'current-employee'     => 'Funcionário Atual',
+            'department'           => 'Departamento',
+            'warehouse'            => 'Armazém',
+            'current-site'         => 'Local Atual',
+            'site-usage-type'      => 'Uso do local',
+            'site-type'            => 'Tipo de local',
+            'product'              => 'Produto',
+            'product-type'         => 'Tipo de Produto',
+            'tracking-mode'        => 'Modo de Rastreamento',
+            'accounting-treatment' => 'Tratamento Contábil',
+            'company'              => 'Empresa',
         ],
-
         'actions' => [
             'edit' => [
                 'notification' => [
@@ -115,26 +115,35 @@ return [
                 ],
             ],
         ],
-
         'toolbar-actions' => [
             'export' => [
                 'label' => 'Exportar',
             ],
         ],
     ],
-
     'actions' => [
+        'print-labels' => [
+            'label'         => 'Imprimir Etiquetas',
+            'bulk-label'    => 'Imprimir Etiquetas Selecionadas',
+            'modal-heading' => 'Imprimir Etiquetas de Código de Barras',
+            'submit'        => 'Baixar PDF das Etiquetas',
+            'fields'        => [
+                'copies'      => 'Número de Etiquetas',
+                'copies-help' => 'Total de cópias a imprimir em folhas A4.',
+            ],
+        ],
         'issue' => [
             'label' => 'Entregar Custódia',
             'modal' => [
-                'heading'                => 'Entregar Custódia de Ativo',
-                'description'            => 'Atribuir este ativo a um funcionário ou local.',
-                'consumable-description' => 'Saldo disponível: :quantity unidades. As quantidades são deduzidas deste lote na entrega.',
-                'submit'                 => 'Confirmar Entrega',
+                'heading'                    => 'Entregar Custódia de Ativo',
+                'description'                => 'Atribuir este ativo a um funcionário ou local.',
+                'consumable-description'     => 'Saldo disponível: :quantity unidades. As quantidades são deduzidas deste lote na entrega.',
+                'quantity-asset-description' => 'Saldo disponível: :quantity unidades. As quantidades entregues seguem rastreadas sob custódia retornável.',
+                'submit'                     => 'Confirmar Entrega',
             ],
             'fields' => [
-                'allocation-mode'    => 'Modo de alocação',
-                'allocation-modes'   => [
+                'allocation-mode'  => 'Modo de alocação',
+                'allocation-modes' => [
                     'employee-custody' => 'Custódia do funcionário',
                     'site-asset'       => 'Ativo de local fixo',
                 ],
@@ -159,7 +168,6 @@ return [
                 'body'  => 'A custódia do ativo foi entregue com sucesso.',
             ],
         ],
-
         'transfer' => [
             'label' => 'Transferir Custódia',
             'modal' => [
@@ -167,9 +175,15 @@ return [
                 'description' => 'Transferir este ativo para um novo funcionário ou local.',
                 'submit'      => 'Confirmar Transferência',
             ],
+            'sections' => [
+                'assignment' => 'Atribuição de Custódia',
+                'handover'   => 'Documentação de Entrega',
+            ],
             'fields' => [
-                'allocation-mode'    => 'Modo de alocação',
-                'allocation-modes'   => [
+                'quantity'         => 'Quantidade a Transferir',
+                'quantity-help'    => 'Transferir quantidade parcial ou total desta custódia.',
+                'allocation-mode'  => 'Modo de alocação',
+                'allocation-modes' => [
                     'employee-custody' => 'Custódia do funcionário',
                     'site-asset'       => 'Ativo de local fixo',
                 ],
@@ -190,7 +204,6 @@ return [
                 'body'  => 'A custódia do ativo foi transferida com sucesso.',
             ],
         ],
-
         'return' => [
             'label' => 'Devolver ao Estoque',
             'modal' => [
@@ -199,6 +212,8 @@ return [
                 'submit'      => 'Confirmar Devolução',
             ],
             'fields' => [
+                'quantity'           => 'Quantidade a Devolver',
+                'quantity-help'      => 'Devolver quantidade parcial ou total ao armazém.',
                 'condition-in'       => 'Condição de Retorno',
                 'ended-at'           => 'Data e Hora de Devolução',
                 'warehouse'          => 'Armazém de recebimento',
@@ -210,7 +225,6 @@ return [
                 'body'  => 'O ativo foi devolvido ao inventário disponível.',
             ],
         ],
-
         'scrap' => [
             'label' => 'Sucatear Ativo',
             'modal' => [
@@ -219,16 +233,17 @@ return [
                 'submit'      => 'Confirmar Sucateamento',
             ],
             'fields' => [
-                'ended-at'    => 'Data e Hora de Sucateamento',
-                'note'        => 'Motivo / Nota de Sucateamento',
-                'attachments' => 'Anexos de descarte',
+                'quantity'      => 'Quantidade a Sucatear',
+                'quantity-help' => 'Informe quantas unidades marcar como sucateadas.',
+                'ended-at'      => 'Data e Hora de Sucateamento',
+                'note'          => 'Motivo / Nota de Sucateamento',
+                'attachments'   => 'Anexos de descarte',
             ],
             'notification' => [
                 'title' => 'Ativo Sucateado',
                 'body'  => 'O ativo foi marcado como sucateado.',
             ],
         ],
-
         'mark-lost' => [
             'label' => 'Marcar como Perdido',
             'modal' => [
@@ -237,16 +252,17 @@ return [
                 'submit'      => 'Confirmar Perda',
             ],
             'fields' => [
-                'ended-at'    => 'Data e Hora do Relato',
-                'note'        => 'Detalhes da Perda',
-                'attachments' => 'Anexos do relatório',
+                'quantity'      => 'Quantidade Perdida',
+                'quantity-help' => 'Informe quantas unidades marcar como perdidas.',
+                'ended-at'      => 'Data e Hora do Relato',
+                'note'          => 'Detalhes da Perda',
+                'attachments'   => 'Anexos do relatório',
             ],
             'notification' => [
                 'title' => 'Ativo Marcado como Perdido',
                 'body'  => 'O ativo foi marcado como perdido.',
             ],
         ],
-
         'bulk-register' => [
             'label' => 'Registro em Massa de Unidades',
             'modal' => [
@@ -260,42 +276,45 @@ return [
                 'preview' => 'Visualização de Validação',
             ],
             'fields' => [
-                'company'             => 'Empresa',
-                'product'             => 'Produto / Modelo',
-                'name'                => 'Nome do Ativo',
-                'model'               => 'Modelo',
-                'category'            => 'Categoria',
-                'condition'           => 'Condição Inicial',
-                'cost'                => 'Custo Unitário',
-                'purchase-date'       => 'Data de Compra',
-                'warranty-until'      => 'Garantia Até',
-                'warehouse'           => 'Armazém',
-                'warehouse-help'      => 'Armazém inicial para os ativos disponíveis registrados.',
-                'initial-placement'   => 'Alocação inicial',
-                'placements'          => [
+                'company'                   => 'Empresa',
+                'product'                   => 'Produto / Modelo',
+                'name'                      => 'Nome do Ativo',
+                'model'                     => 'Modelo',
+                'category'                  => 'Categoria',
+                'condition'                 => 'Condição Inicial',
+                'cost'                      => 'Custo Unitário',
+                'purchase-date'             => 'Data de Compra',
+                'warranty-until'            => 'Garantia Até',
+                'accounting-treatment'      => 'Tratamento Contábil',
+                'accounting-treatment-help' => 'Deixe em branco para resolver automaticamente a partir do produto e do limite de capitalização.',
+                'accounting-treatment-auto' => 'Automático (Produto / Limite)',
+                'warehouse'                 => 'Armazém',
+                'warehouse-help'            => 'Armazém inicial para os ativos disponíveis registrados.',
+                'initial-placement'         => 'Alocação inicial',
+                'placements'                => [
                     'warehouse'        => 'Armazém de inventário',
                     'site-asset'       => 'Ativo de local fixo',
                     'employee-custody' => 'Custódia do funcionário',
                 ],
-                'site'                => 'Local',
-                'employee'            => 'Funcionário',
-                'attachments'         => 'Anexos de entrega',
-                'note'                => 'Nota do Lote',
-                'tracking-mode'       => 'Modo de Rastreamento',
-                'modes'               => [
-                    'with-serials'    => 'Unidades Serializadas (Rastreadas por Nº de Série)',
-                    'without-serials' => 'Unidades Não Serializadas (Cadeiras, ferramentas, etc.)',
+                'site'          => 'Local',
+                'employee'      => 'Funcionário',
+                'attachments'   => 'Anexos de entrega',
+                'note'          => 'Nota do Lote',
+                'tracking-mode' => 'Modo de Rastreamento',
+                'modes'         => [
+                    'with-serials'    => 'Unidades Serializadas',
+                    'without-serials' => 'Unidades sem Número de Série',
                 ],
-                'serials-raw'         => 'Lista de Séries (uma por linha ou separadas por vírgula)',
-                'serials-raw-help'    => 'Cole as séries: Nº de série por linha ou TAG,N_SERIE.',
-                'parse-to-table'      => 'Converter em tabela',
-                'items'               => 'Entradas de unidades',
-                'serial-no'           => 'Número de série',
-                'asset-tag'           => 'Código do ativo',
-                'quantity'            => 'Quantidade a Gerar',
-                'tags-raw'            => 'Códigos de Ativos Pré-impressos',
-                'tags-raw-help'       => 'Um código de ativo por linha para unidades não serializadas.',
-                'unit-note'           => 'Nota da unidade',
+                'serials-raw'      => 'Lista de Séries (uma por linha ou separadas por vírgula)',
+                'serials-raw-help' => 'Cole as séries: Nº de série por linha ou TAG,N_SERIE.',
+                'parse-to-table'   => 'Converter em tabela',
+                'items'            => 'Entradas de unidades',
+                'serial-no'        => 'Número de série',
+                'asset-tag'        => 'Código do Ativo',
+                'quantity'         => 'Quantidade a Gerar',
+                'tags-raw'         => 'Códigos de Ativos Pré-impressos',
+                'tags-raw-help'    => 'Um código de ativo por linha para unidades não serializadas.',
+                'unit-note'        => 'Nota da unidade',
             ],
             'preview' => [
                 'valid'      => ':count Unidades Válidas',
@@ -308,23 +327,23 @@ return [
             ],
         ],
     ],
-
     'infolist' => [
         'sections' => [
             'identity' => [
                 'title'   => 'Identidade do Ativo',
                 'entries' => [
-                    'asset-tag' => 'Código do Ativo',
-                    'name'      => 'Nome do Ativo',
-                    'product'   => 'Produto',
-                    'model'     => 'Modelo',
-                    'category'  => 'Categoria',
-                    'serial-no' => 'Número de Série',
-                    'status'    => 'Status',
-                    'condition' => 'Condição',
+                    'asset-tag'     => 'Código do Ativo',
+                    'parent-asset'  => 'Lote Principal',
+                    'tracking-mode' => 'Modo de Rastreamento',
+                    'name'          => 'Nome do Ativo',
+                    'product'       => 'Produto',
+                    'model'         => 'Modelo',
+                    'category'      => 'Categoria',
+                    'serial-no'     => 'Número de Série',
+                    'status'        => 'Status',
+                    'condition'     => 'Condição',
                 ],
             ],
-
             'custody' => [
                 'title'   => 'Custódia Atual',
                 'entries' => [
@@ -337,9 +356,9 @@ return [
                     'issued-at'          => 'Data de Entrega',
                     'expected-return-at' => 'Retorno Esperado',
                     'custody-note'       => 'Nota de Custódia',
+                    'held-quantity'      => 'Held Quantity',
                 ],
             ],
-
             'acquisition' => [
                 'title'   => 'Aquisição e Financeiro',
                 'entries' => [
@@ -348,16 +367,15 @@ return [
                     'warranty-until' => 'Garantia Até',
                     'cost'           => 'Custo',
                     'creator'        => 'Criado por',
+                    'unit-cost'      => 'Unit Cost',
                 ],
             ],
-
             'notes' => [
                 'title'   => 'Notas',
                 'entries' => [
                     'note' => 'Notas',
                 ],
             ],
-
             'audit' => [
                 'title'   => 'Auditoria',
                 'entries' => [
@@ -367,7 +385,6 @@ return [
             ],
         ],
     ],
-
     'relation-manager' => [
         'assignments' => [
             'title'   => 'Histórico de Custódia e Movimentações',
@@ -396,7 +413,6 @@ return [
             ],
         ],
     ],
-
     'pages' => [
         'list' => [
             'header-actions' => [
@@ -409,16 +425,18 @@ return [
                 ],
             ],
             'tabs' => [
-                'all'            => 'Todos',
-                'available'      => 'Disponível',
-                'consumables'    => 'Consumíveis',
-                'site-assets'    => 'Ativos de local fixo',
-                'with-employees' => 'Com Funcionários',
-                'at-sites'       => 'Em Locais / Depósitos',
-                'in-the-field'   => 'No Campo',
-                'overdue-return' => 'Retorno Atrasado',
-                'scrapped-lost'  => 'Sucateado / Perdido',
-                'archived'       => 'Arquivado',
+                'all'             => 'Todos',
+                'available'       => 'Disponível',
+                'quantity-assets' => 'Ativos por Quantidade',
+                'consumables'     => 'Consumíveis',
+                'site-assets'     => 'Ativos de local fixo',
+                'with-employees'  => 'Com Funcionários',
+                'at-sites'        => 'Em Locais / Depósitos',
+                'in-the-field'    => 'No Campo',
+                'overdue-return'  => 'Retorno Atrasado',
+                'scrapped-lost'   => 'Sucateado / Perdido',
+                'archived'        => 'Arquivado',
+                'held'            => 'In Custody',
             ],
         ],
         'create' => [
