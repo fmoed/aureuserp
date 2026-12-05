@@ -190,7 +190,7 @@ class CalendarForm
                                             ->live(onBlur: true)
                                             ->dehydrated(true)
                                             ->suffix(__('support::filament/resources/calendar.form.sections.windows.minutes-suffix'))
-                                            ->helperText(fn (Get $get): ?string => static::windowPreviewText($get, 'in')),
+                                            ->helperText(fn (Get $get): string => trim(static::windowPreviewText($get, 'in').' '.__('support::filament/resources/calendar.form.sections.windows.check-in-window-before-minutes-helper'))),
                                         TextInput::make('check_out_window_after_minutes')
                                             ->label(__('support::filament/resources/calendar.form.sections.windows.fields.check-out-after'))
                                             ->numeric()

@@ -30,14 +30,15 @@ return [
             ],
 
             'windows' => [
-                'title'          => 'Check-in / Check-out Windows & Pairing',
-                'description'    => 'Acceptance windows that decide when the device opens check-in and closes check-out for this shift, including night shifts across midnight.',
-                'minutes-suffix' => 'minutes',
-                'overlap-error'  => 'The shift length plus both acceptance windows must stay under 24 hours.',
-                'preview-in'     => 'Shift starts :start — Check-in accepted from :open',
-                'preview-out'    => 'Shift ends :end — Check-out accepted until :close',
-                'preview-split'  => 'Part :index (:start–:end): accepted :open to :close',
-                'fields'         => [
+                'title'                                 => 'Check-in / Check-out Windows & Pairing',
+                'description'                           => 'Acceptance windows that decide when the device opens check-in and closes check-out for this shift, including night shifts across midnight.',
+                'minutes-suffix'                        => 'minutes',
+                'overlap-error'                         => 'The shift length plus both acceptance windows must stay under 24 hours.',
+                'preview-in'                            => 'Shift starts :start — Check-in accepted from :open',
+                'preview-out'                           => 'Shift ends :end — Check-out accepted until :close',
+                'preview-split'                         => 'Part :index (:start–:end): accepted :open to :close',
+                'check-in-window-before-minutes-helper' => 'This only controls how early a check-in punch is accepted. Configure Early Arrival Policy in Attendance settings to credit early minutes against early departure or overtime.',
+                'fields'                                => [
                     'pairing-mode'    => 'Punch Pairing Mode',
                     'check-in-before' => 'Check-in Window Before Shift',
                     'check-out-after' => 'Check-out Window After Shift',
