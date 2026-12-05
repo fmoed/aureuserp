@@ -3,7 +3,6 @@
 namespace Webkul\Asset\Services;
 
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -12,20 +11,24 @@ use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetSiteUsage;
 use Webkul\Asset\Enums\AssetSourceType;
 use Webkul\Asset\Enums\AssetStatus;
-use Webkul\Asset\Enums\MovementType;
+use Webkul\Asset\Enums\CustodyDocumentType;
 use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetMovement;
 use Webkul\Asset\Models\AssetProduct;
 use Webkul\Asset\Models\AssetSite;
 use Webkul\Asset\Models\AssetWarehouse;
 use Webkul\Asset\Settings\AssetSettings;
-use Webkul\Employee\Models\Employee;
 use Webkul\Support\Services\SequenceService;
 use Webkul\Support\Support\CompanyConsistencyGuard;
 
 class AssetCustodyService
 {
     public const SEQUENCE_CODE = 'assets.asset_tag';
+
+    public function __construct(
+        protected CustodyDocumentService $documentService,
+    ) {}
 
     public function nextAssetTag(int $companyId): string
     {
@@ -58,513 +61,420 @@ class AssetCustodyService
         return $tag;
     }
 
-    public function validateHeldState(Asset $asset, ?bool $requireSite = null): void
+    /**
+     * Register a single asset or batch, optionally issuing it immediately into custody via a CustodyDocument.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function register(array $data): Asset
     {
-        $employeeId = $asset->current_employee_id;
-        $siteId = $asset->current_site_id;
+        return DB::transaction(function () use ($data): Asset {
+            $placement = $data['initial_placement'] ?? null;
+            $directEmployeeId = $data['current_employee_id'] ?? $data['employee_id'] ?? null;
+            $directSiteId = $data['current_site_id'] ?? $data['site_id'] ?? null;
 
-        if (blank($employeeId) && blank($siteId)) {
-            $this->fail('employee_id', 'employee-required');
-        }
-
-        $companyId = (int) $asset->company_id;
-        $settings = app(AssetSettings::class);
-        $requireSite ??= (bool) $settings->require_site_on_custody;
-
-        if (blank($employeeId) && filled($siteId) && ! $settings->enable_site_assets) {
-            $this->fail('site_id', 'site-assets-disabled');
-        }
-
-        if (filled($employeeId)) {
-            CompanyConsistencyGuard::assert(
-                $companyId,
-                [['employee_id' => (int) $employeeId]],
-                ['employee_id' => Employee::class],
-            );
-
-            $employee = Employee::withoutGlobalScopes()
-                ->withTrashed()
-                ->whereKey($employeeId)
-                ->lockForUpdate()
-                ->first();
-
-            if (! $employee) {
-                $this->fail('employee_id', 'employee-required');
-            }
-
-            if ($employee->trashed() || ! $employee->is_active) {
-                $this->fail('employee_id', 'employee-inactive');
-            }
-
-            if ($settings->prevent_duplicate_product_custody && filled($asset->product_id)) {
-                $hasDuplicate = Asset::query()
-                    ->where('company_id', $companyId)
-                    ->where('current_employee_id', $employeeId)
-                    ->where('product_id', $asset->product_id)
-                    ->where('status', AssetStatus::Held)
-                    ->when($asset->exists, fn ($q) => $q->where('id', '!=', $asset->id))
-                    ->lockForUpdate()
-                    ->exists();
-
-                if ($hasDuplicate) {
-                    $this->fail('employee_id', 'duplicate-product-custody');
+            if ($placement === null) {
+                if (blank($data['warehouse_id'] ?? null) && (filled($directEmployeeId) || filled($directSiteId))) {
+                    $placement = filled($directEmployeeId) ? 'employee_custody' : 'site_asset';
+                } else {
+                    $placement = 'warehouse';
                 }
             }
 
-            if ($requireSite && blank($siteId)) {
-                $this->fail('site_id', 'site-required');
-            }
-        }
+            $attachments = $this->normalizeAttachments($data['initial_attachments'] ?? $data['attachments'] ?? null);
+            $occurredAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
+            $expectedReturnAt = $data['expected_return_at'] ?? null;
+            $custodyNote = $data['custody_note'] ?? $data['note'] ?? null;
+            $sourceType = $data['source_type'] ?? AssetSourceType::Manual;
 
-        if (filled($siteId)) {
-            CompanyConsistencyGuard::assert(
-                $companyId,
-                [['site_id' => (int) $siteId]],
-                ['site_id' => AssetSite::class],
+            unset(
+                $data['initial_placement'],
+                $data['current_employee_id'],
+                $data['employee_id'],
+                $data['current_site_id'],
+                $data['site_id'],
+                $data['issued_at'],
+                $data['occurred_at'],
+                $data['expected_return_at'],
+                $data['custody_note'],
+                $data['initial_attachments'],
+                $data['attachments'],
+                $data['source_type'],
             );
 
-            $site = AssetSite::withoutGlobalScopes()->withTrashed()->find($siteId);
+            if ($placement === 'warehouse') {
+                $asset = new Asset([
+                    ...$data,
+                    'status' => AssetStatus::Available,
+                ]);
+                $asset->initialSourceType = $sourceType;
+                $asset->initialAttachments = $attachments ?: null;
+                $asset->save();
 
-            if (! $site) {
-                $this->fail('site_id', 'site-required');
+                return $asset->fresh();
             }
 
-            if ($site->trashed() || ! $site->is_active) {
-                $this->fail('site_id', 'site-inactive');
-            }
+            $asset = new Asset([
+                ...$data,
+                'warehouse_id' => null,
+                'status'       => AssetStatus::Held,
+            ]);
+            $asset->initialSourceType = $sourceType;
+            $asset->initialAttachments = $attachments ?: null;
+            $asset->save();
 
-            if (blank($employeeId) && $site->usage_type !== AssetSiteUsage::AssetLocation) {
-                $this->fail('site_id', 'fixed-asset-requires-asset-location-site');
-            }
+            $holder = $this->resolvePlacementHolder(
+                companyId: (int) $asset->company_id,
+                placement: $placement,
+                employeeId: $directEmployeeId,
+                siteId: $directSiteId,
+            );
 
-            if (filled($employeeId) && $site->usage_type !== AssetSiteUsage::CustodyZone) {
-                $this->fail('site_id', 'custody-requires-custody-zone-site');
-            }
-        }
+            $this->documentService->createAndConfirm(
+                header: [
+                    'company_id'           => $asset->company_id,
+                    'type'                 => CustodyDocumentType::Issue,
+                    'source'               => 'quick_action',
+                    'from_warehouse_id'    => null,
+                    'to_employee_id'       => $holder['employee_id'],
+                    'to_site_id'           => $holder['site_id'],
+                    'occurred_at'          => $occurredAt,
+                    'expected_return_at'   => $expectedReturnAt,
+                    'note'                 => $custodyNote,
+                    'attachments'          => $attachments ?: null,
+                    'creator_id'           => $asset->creator_id ?? Auth::id(),
+                    'confirmed_by_user_id' => $asset->creator_id ?? Auth::id(),
+                ],
+                lines: [[
+                    'asset_id'         => $asset->id,
+                    'product_id'       => $asset->product_id,
+                    'quantity'         => $asset->initial_quantity ?? 1,
+                    'condition_before' => $asset->condition,
+                    'condition_after'  => $asset->condition,
+                    'unit_cost'        => $asset->unit_cost ?? $asset->cost,
+                    'note'             => $custodyNote,
+                ]],
+                directRegistration: true,
+                movementSourceType: $sourceType,
+            );
 
-        $asset->warehouse_id = null;
-        if (blank($employeeId)) {
-            $asset->expected_return_at = null;
-        }
+            return $asset->fresh();
+        });
     }
 
     /**
-     * @param  array{employee_id?: int|null, employee_ids?: array<int, int>|null, site_id?: int|null, allocation_mode?: string|null, quantity?: float|int|string|null, condition_out?: AssetCondition|string|null, condition?: AssetCondition|string|null, issued_at?: mixed, occurred_at?: mixed, expected_return_at?: mixed, note?: string|null, issue_note?: string|null, attachments?: array<int, string>|null, issue_attachments?: array<int, string>|null, issued_by_user_id?: int|null, performed_by_user_id?: int|null}  $data
+     * @param  array<string, mixed>  $data
      */
     public function issue(Asset $asset, array $data): AssetMovement
     {
         return DB::transaction(function () use ($asset, $data): AssetMovement {
             $asset = $this->lockAsset($asset);
+            $settings = app(AssetSettings::class);
+            $isConsumable = $asset->isConsumable();
+            $isQuantityTracked = $asset->isQuantityTracked();
 
-            if ($asset->isConsumable()) {
-                return $this->issueConsumableLocked($asset, $data);
-            }
-
-            if ($asset->status !== AssetStatus::Available) {
+            if ($asset->status !== AssetStatus::Available || (float) $asset->available_quantity <= 0) {
                 $this->fail('asset', 'asset-not-available');
             }
 
-            if (count(array_filter((array) ($data['employee_ids'] ?? []))) > 1) {
-                $this->fail('employee_id', 'single-employee-only-for-assets');
+            $recipients = $this->resolveIssueRecipients($asset, $data, $isQuantityTracked, $isConsumable);
+
+            $quantityPerRecipient = 1.0;
+
+            if ($isQuantityTracked) {
+                $defaultQty = $isConsumable ? max(1, (int) ($settings->default_consumable_issue_quantity ?? 1)) : 1;
+                $quantityPerRecipient = filled($data['quantity'] ?? null)
+                    ? (float) $data['quantity']
+                    : (float) $defaultQty;
+
+                if ($quantityPerRecipient <= 0) {
+                    $this->fail('quantity', 'quantity-must-be-positive');
+                }
             }
 
-            $holder = $this->resolveHolder($asset, $data);
+            $totalRequested = round($quantityPerRecipient * count($recipients), 4);
+            $available = (float) $asset->available_quantity;
 
-            $issuedAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
-            $expectedReturnAt = blank($holder['employee_id']) ? null : ($data['expected_return_at'] ?? null);
-            $this->assertExpectedReturnNotBeforeIssued($expectedReturnAt, $issuedAt);
-
-            $settings = app(AssetSettings::class);
-
-            if ($settings->require_expected_return_date && filled($holder['employee_id']) && blank($expectedReturnAt)) {
-                $this->fail('expected_return_at', 'expected-return-required');
+            if ($totalRequested > $available) {
+                $this->fail('quantity', 'insufficient-consumable-quantity', [
+                    'requested' => $totalRequested,
+                    'available' => $available,
+                ]);
             }
 
+            $occurredAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
+            $expectedReturnAt = $data['expected_return_at'] ?? null;
             $conditionOut = $this->resolveCondition($data['condition_out'] ?? $data['condition'] ?? null, $asset->condition);
-
+            $note = $data['note'] ?? $data['issue_note'] ?? null;
             $attachments = $this->normalizeAttachments($data['attachments'] ?? $data['issue_attachments'] ?? null);
+            $performedBy = $data['issued_by_user_id'] ?? $data['performed_by_user_id'] ?? Auth::id();
 
-            if ($settings->require_attachments_on_custody && $attachments === []) {
-                $this->fail('attachments', 'attachments-required');
+            $lastMovement = null;
+
+            foreach ($recipients as $recipient) {
+                $doc = $this->documentService->createAndConfirm(
+                    header: [
+                        'company_id'           => $asset->company_id,
+                        'type'                 => CustodyDocumentType::Issue,
+                        'source'               => 'quick_action',
+                        'from_warehouse_id'    => $asset->warehouse_id,
+                        'to_employee_id'       => $recipient['employee_id'],
+                        'to_site_id'           => $recipient['site_id'],
+                        'occurred_at'          => $occurredAt,
+                        'expected_return_at'   => $expectedReturnAt,
+                        'note'                 => $note,
+                        'attachments'          => $attachments ?: null,
+                        'creator_id'           => $performedBy,
+                        'confirmed_by_user_id' => $performedBy,
+                    ],
+                    lines: [[
+                        'asset_id'         => $asset->id,
+                        'product_id'       => $asset->product_id,
+                        'quantity'         => $quantityPerRecipient,
+                        'condition_before' => $asset->condition,
+                        'condition_after'  => $conditionOut,
+                        'unit_cost'        => $asset->unit_cost ?? $asset->cost,
+                        'note'             => $note,
+                    ]],
+                );
+
+                $lastMovement = $doc->movements->last();
             }
 
-            $note = $data['note'] ?? $data['issue_note'] ?? null;
-
-            $movement = AssetMovement::query()->create([
-                'company_id'           => $asset->company_id,
-                'asset_id'             => $asset->id,
-                'type'                 => MovementType::Issued,
-                'from_warehouse_id'    => $asset->warehouse_id,
-                'to_employee_id'       => $holder['employee_id'],
-                'to_site_id'           => $holder['site_id'],
-                'condition'            => $conditionOut,
-                'occurred_at'          => $issuedAt,
-                'expected_return_at'   => $expectedReturnAt,
-                'performed_by_user_id' => $data['issued_by_user_id'] ?? $data['performed_by_user_id'] ?? Auth::id(),
-                'note'                 => $note,
-                'attachments'          => $attachments ?: null,
-            ]);
-
-            $asset->update([
-                'status'              => AssetStatus::Held,
-                'condition'           => $conditionOut,
-                'warehouse_id'        => null,
-                'current_employee_id' => $holder['employee_id'],
-                'current_site_id'     => $holder['site_id'],
-                'issued_at'           => $issuedAt,
-                'expected_return_at'  => $expectedReturnAt,
-                'custody_note'        => $note,
-            ]);
-
-            $this->log($asset, 'issued', $holder, $note);
-
-            return $movement;
+            return $lastMovement;
         });
-    }
-
-    public function validateConsumableHolder(Asset $asset): void
-    {
-        $dummy = new Asset([
-            'company_id'          => $asset->company_id,
-            'product_id'          => $asset->product_id,
-            'current_employee_id' => $asset->current_employee_id,
-            'current_site_id'     => $asset->current_site_id,
-            'status'              => AssetStatus::Held,
-        ]);
-
-        $this->validateHeldState($dummy, (bool) app(AssetSettings::class)->require_site_on_consumable_issue);
-    }
-
-    /**
-     * @param  array{employee_id?: int|null, employee_ids?: array<int, int>|null, site_id?: int|null, allocation_mode?: string|null, quantity?: float|int|string|null, issued_at?: mixed, occurred_at?: mixed, note?: string|null, issue_note?: string|null, attachments?: array<int, string>|null, issue_attachments?: array<int, string>|null, issued_by_user_id?: int|null, performed_by_user_id?: int|null}  $data
-     */
-    protected function issueConsumableLocked(Asset $asset, array $data): AssetMovement
-    {
-        if ($asset->status !== AssetStatus::Available || (float) $asset->quantity <= 0) {
-            $this->fail('asset', 'asset-not-available');
-        }
-
-        $settings = app(AssetSettings::class);
-
-        $quantityPerRecipient = filled($data['quantity'] ?? null)
-            ? (float) $data['quantity']
-            : (float) max(1, (int) ($settings->default_consumable_issue_quantity ?? 1));
-
-        if ($quantityPerRecipient <= 0) {
-            $this->fail('quantity', 'quantity-must-be-positive');
-        }
-
-        $recipients = $this->resolveConsumableRecipients($asset, $data);
-
-        $available = (float) $asset->quantity;
-        $totalQuantity = round($quantityPerRecipient * count($recipients), 4);
-
-        if ($totalQuantity > $available) {
-            $this->fail('quantity', 'insufficient-consumable-quantity', [
-                'requested' => $totalQuantity,
-                'available' => $available,
-            ]);
-        }
-
-        $attachments = $this->normalizeAttachments($data['attachments'] ?? $data['issue_attachments'] ?? null);
-
-        if ($settings->require_attachments_on_consumable_issue && $attachments === []) {
-            $this->fail('attachments', 'attachments-required');
-        }
-
-        $issuedAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
-        $note = $data['note'] ?? $data['issue_note'] ?? null;
-        $performedBy = $data['issued_by_user_id'] ?? $data['performed_by_user_id'] ?? Auth::id();
-
-        $movement = null;
-
-        foreach ($recipients as $recipient) {
-            $movement = AssetMovement::query()->create([
-                'company_id'           => $asset->company_id,
-                'asset_id'             => $asset->id,
-                'type'                 => MovementType::Issued,
-                'quantity'             => $quantityPerRecipient,
-                'from_warehouse_id'    => $asset->warehouse_id,
-                'to_employee_id'       => $recipient['employee_id'],
-                'to_site_id'           => $recipient['site_id'],
-                'condition'            => $asset->condition,
-                'occurred_at'          => $issuedAt,
-                'performed_by_user_id' => $performedBy,
-                'note'                 => $note,
-                'attachments'          => $attachments ?: null,
-            ]);
-
-            $this->log($asset, 'issued', $recipient, $note);
-        }
-
-        $remaining = round($available - $totalQuantity, 4);
-
-        $asset->update([
-            'quantity'     => max(0, $remaining),
-            'status'       => $remaining <= 0 ? AssetStatus::Consumed : AssetStatus::Available,
-            'warehouse_id' => $remaining <= 0 ? null : $asset->warehouse_id,
-        ]);
-
-        return $movement;
     }
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array<int, array{employee_id: int|null, site_id: int|null}>
      */
-    protected function resolveConsumableRecipients(Asset $asset, array $data): array
+    public function transfer(Asset|AssetCustody $subject, array $data): AssetMovement
     {
-        $settings = app(AssetSettings::class);
-        $siteId = filled($data['site_id'] ?? null) ? (int) $data['site_id'] : null;
+        return DB::transaction(function () use ($subject, $data): AssetMovement {
+            [$asset, $custody] = $this->resolveAssetAndCustody($subject, $data['custody_id'] ?? null);
 
-        if (($data['allocation_mode'] ?? null) === 'site_asset') {
-            if (! $settings->enable_site_assets) {
-                $this->fail('site_id', 'site-assets-disabled');
+            $holder = $this->resolveTargetHolder((int) $asset->company_id, $data);
+            $qty = $asset->isQuantityTracked() && filled($data['quantity'] ?? null)
+                ? (float) $data['quantity']
+                : (float) $custody->quantity;
+
+            if ($qty <= 0) {
+                $this->fail('quantity', 'quantity-must-be-positive');
             }
-
-            if (blank($siteId)) {
-                $this->fail('site_id', 'site-required');
-            }
-
-            $this->assertConsumableRecipient($asset, null, $siteId);
-
-            return [['employee_id' => null, 'site_id' => $siteId]];
-        }
-
-        $employeeIds = $data['employee_ids'] ?? null;
-
-        if (! is_array($employeeIds)) {
-            $employeeIds = filled($data['employee_id'] ?? null) ? [$data['employee_id']] : [];
-        }
-
-        $employeeIds = collect($employeeIds)
-            ->map(fn ($id): int => (int) $id)
-            ->filter()
-            ->unique()
-            ->values();
-
-        if ($employeeIds->isEmpty() && filled($siteId)) {
-            $custodianId = AssetSite::withoutGlobalScopes()
-                ->whereNull('deleted_at')
-                ->whereKey($siteId)
-                ->value('default_custodian_employee_id');
-
-            if (filled($custodianId)) {
-                $employeeIds = collect([(int) $custodianId]);
-            }
-        }
-
-        if ($employeeIds->isEmpty()) {
-            $this->fail('employee_id', 'employee-required');
-        }
-
-        if (! $settings->enable_consumables_batch_issue && $employeeIds->count() > 1) {
-            $this->fail('employee_id', 'batch-issue-disabled');
-        }
-
-        $recipients = [];
-
-        foreach ($employeeIds as $employeeId) {
-            $this->assertConsumableRecipient($asset, $employeeId, $siteId);
-
-            $recipients[] = ['employee_id' => $employeeId, 'site_id' => $siteId];
-        }
-
-        return $recipients;
-    }
-
-    protected function assertConsumableRecipient(Asset $asset, ?int $employeeId, ?int $siteId): void
-    {
-        $dummy = new Asset([
-            'company_id'          => $asset->company_id,
-            'product_id'          => $asset->product_id,
-            'current_employee_id' => $employeeId,
-            'current_site_id'     => $siteId,
-            'status'              => AssetStatus::Held,
-        ]);
-        $dummy->id = $asset->id;
-        $dummy->exists = true;
-
-        $this->validateHeldState($dummy, (bool) app(AssetSettings::class)->require_site_on_consumable_issue);
-    }
-
-    /**
-     * @param  array{employee_id?: int|null, site_id?: int|null, allocation_mode?: string|null, condition_in?: AssetCondition|string|null, condition_out?: AssetCondition|string|null, condition?: AssetCondition|string|null, issued_at?: mixed, occurred_at?: mixed, expected_return_at?: mixed, note?: string|null, issue_note?: string|null, return_note?: string|null, attachments?: array<int, string>|null, issue_attachments?: array<int, string>|null, return_attachments?: array<int, string>|null, performed_by_user_id?: int|null, issued_by_user_id?: int|null}  $data
-     */
-    public function transfer(Asset $asset, array $data): AssetMovement
-    {
-        return DB::transaction(function () use ($asset, $data): AssetMovement {
-            $asset = $this->lockAsset($asset);
-
-            if ($asset->status !== AssetStatus::Held) {
-                $this->fail('asset', 'asset-not-held');
-            }
-
-            $holder = $this->resolveHolder($asset, $data);
-            $this->assertDifferentHolder($asset, $holder);
 
             $occurredAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
-            $this->assertNotBeforeIssued($occurredAt, $asset->issued_at, 'issued_at');
-            $expectedReturnAt = blank($holder['employee_id']) ? null : ($data['expected_return_at'] ?? null);
-            $this->assertExpectedReturnNotBeforeIssued($expectedReturnAt, $occurredAt);
-
-            $settings = app(AssetSettings::class);
-
-            if ($settings->require_expected_return_date && filled($holder['employee_id']) && blank($expectedReturnAt)) {
-                $this->fail('expected_return_at', 'expected-return-required');
-            }
-
-            $condition = $this->resolveCondition($data['condition_in'] ?? $data['condition_out'] ?? $data['condition'] ?? null, $asset->condition);
+            $condition = $this->resolveCondition(
+                $data['condition_in'] ?? $data['condition_out'] ?? $data['condition'] ?? null,
+                $custody->condition ?? $asset->condition,
+            );
+            $note = $data['note'] ?? $data['issue_note'] ?? $data['return_note'] ?? null;
+            $performedBy = $data['performed_by_user_id'] ?? $data['issued_by_user_id'] ?? Auth::id();
 
             $mergedAttachments = array_values(array_unique(array_filter(array_merge(
                 (array) ($data['return_attachments'] ?? []),
                 (array) ($data['issue_attachments'] ?? []),
                 (array) ($data['attachments'] ?? []),
             ))));
-
             $attachments = $this->normalizeAttachments($mergedAttachments ?: null);
 
-            if ($settings->require_attachments_on_custody && $attachments === []) {
-                $this->fail('attachments', 'attachments-required');
-            }
+            $doc = $this->documentService->createAndConfirm(
+                header: [
+                    'company_id'           => $asset->company_id,
+                    'type'                 => CustodyDocumentType::Transfer,
+                    'source'               => 'quick_action',
+                    'from_employee_id'     => $custody->employee_id,
+                    'from_site_id'         => $custody->site_id,
+                    'to_employee_id'       => $holder['employee_id'],
+                    'to_site_id'           => $holder['site_id'],
+                    'occurred_at'          => $occurredAt,
+                    'expected_return_at'   => $data['expected_return_at'] ?? null,
+                    'note'                 => $note,
+                    'attachments'          => $attachments ?: null,
+                    'creator_id'           => $performedBy,
+                    'confirmed_by_user_id' => $performedBy,
+                ],
+                lines: [[
+                    'asset_id'         => $asset->id,
+                    'product_id'       => $asset->product_id,
+                    'custody_id'       => $custody->id,
+                    'from_site_id'     => $custody->site_id,
+                    'quantity'         => $qty,
+                    'condition_before' => $custody->condition,
+                    'condition_after'  => $condition,
+                    'unit_cost'        => $asset->unit_cost ?? $asset->cost,
+                    'note'             => $note,
+                ]],
+            );
 
-            if ($settings->require_attachments_on_damage && in_array($condition, [AssetCondition::Poor, AssetCondition::Damaged], true) && $attachments === []) {
-                $this->fail('attachments', 'damage-attachments-required');
-            }
-
-            $note = $data['note'] ?? $data['issue_note'] ?? $data['return_note'] ?? null;
-
-            $movement = AssetMovement::query()->create([
-                'company_id'           => $asset->company_id,
-                'asset_id'             => $asset->id,
-                'type'                 => MovementType::Transferred,
-                'from_employee_id'     => $asset->current_employee_id,
-                'from_site_id'         => $asset->current_site_id,
-                'to_employee_id'       => $holder['employee_id'],
-                'to_site_id'           => $holder['site_id'],
-                'condition'            => $condition,
-                'occurred_at'          => $occurredAt,
-                'expected_return_at'   => $expectedReturnAt,
-                'performed_by_user_id' => $data['performed_by_user_id'] ?? $data['issued_by_user_id'] ?? Auth::id(),
-                'note'                 => $note,
-                'attachments'          => $attachments ?: null,
-            ]);
-
-            $asset->update([
-                'condition'           => $condition,
-                'warehouse_id'        => null,
-                'current_employee_id' => $holder['employee_id'],
-                'current_site_id'     => $holder['site_id'],
-                'issued_at'           => $occurredAt,
-                'expected_return_at'  => $expectedReturnAt,
-                'custody_note'        => $note,
-            ]);
-
-            $this->log($asset, 'transferred', $holder, $note);
-
-            return $movement;
+            return $doc->movements->last();
         });
     }
 
     /**
-     * @param  array{warehouse_id?: int|null, condition_in?: AssetCondition|string|null, condition?: AssetCondition|string|null, ended_at?: mixed, occurred_at?: mixed, return_note?: string|null, note?: string|null, attachments?: array<int, string>|null, return_attachments?: array<int, string>|null, performed_by_user_id?: int|null, ended_by_user_id?: int|null}  $data
+     * @param  array<string, mixed>  $data
      */
-    public function return(Asset $asset, array $data): AssetMovement
+    public function return(Asset|AssetCustody $subject, array $data): AssetMovement
     {
-        return DB::transaction(function () use ($asset, $data): AssetMovement {
-            $asset = $this->lockAsset($asset);
+        return DB::transaction(function () use ($subject, $data): AssetMovement {
+            [$asset, $custody] = $this->resolveAssetAndCustody($subject, $data['custody_id'] ?? null);
 
-            if ($asset->status !== AssetStatus::Held) {
-                $this->fail('asset', 'asset-not-held');
+            $qty = $asset->isQuantityTracked() && filled($data['quantity'] ?? null)
+                ? (float) $data['quantity']
+                : (float) $custody->quantity;
+
+            if ($qty <= 0) {
+                $this->fail('quantity', 'quantity-must-be-positive');
             }
 
             $endedAt = $data['ended_at'] ?? $data['occurred_at'] ?? now();
-            $this->assertNotBeforeIssued($endedAt, $asset->issued_at);
-
-            $conditionIn = $this->resolveCondition($data['condition_in'] ?? $data['condition'] ?? null, $asset->condition);
-
+            $conditionIn = $this->resolveCondition(
+                $data['condition_in'] ?? $data['condition'] ?? null,
+                $custody->condition ?? $asset->condition,
+            );
             $note = $data['return_note'] ?? $data['note'] ?? null;
-            $isDamaged = in_array($conditionIn, [AssetCondition::Poor, AssetCondition::Damaged], true);
-
-            if ($isDamaged && blank($note)) {
-                $this->fail('return_note', 'return-note-required');
-            }
-
             $attachments = $this->normalizeAttachments($data['attachments'] ?? $data['return_attachments'] ?? null);
+            $performedBy = $data['performed_by_user_id'] ?? $data['ended_by_user_id'] ?? Auth::id();
+            $warehouseId = $this->resolveWarehouseId((int) $asset->company_id, $data['warehouse_id'] ?? $asset->warehouse_id);
 
-            $settings = app(AssetSettings::class);
-
-            if ($settings->require_attachments_on_custody && $attachments === []) {
-                $this->fail('attachments', 'attachments-required');
-            }
-
-            if ($isDamaged && $settings->require_attachments_on_damage && $attachments === []) {
-                $this->fail('attachments', 'damage-attachments-required');
-            }
-
-            $warehouseId = $this->resolveWarehouseId((int) $asset->company_id, $data['warehouse_id'] ?? null);
-
-            $movement = AssetMovement::query()->create([
-                'company_id'           => $asset->company_id,
-                'asset_id'             => $asset->id,
-                'type'                 => MovementType::Returned,
-                'from_employee_id'     => $asset->current_employee_id,
-                'from_site_id'         => $asset->current_site_id,
-                'to_warehouse_id'      => $warehouseId,
-                'condition'            => $conditionIn,
-                'occurred_at'          => $endedAt,
-                'performed_by_user_id' => $data['performed_by_user_id'] ?? $data['ended_by_user_id'] ?? Auth::id(),
-                'note'                 => $note,
-                'attachments'          => $attachments ?: null,
-            ]);
-
-            $asset->update([
-                'status'              => AssetStatus::Available,
-                'condition'           => $conditionIn,
-                'warehouse_id'        => $warehouseId,
-                'current_employee_id' => null,
-                'current_site_id'     => null,
-                'issued_at'           => null,
-                'expected_return_at'  => null,
-                'custody_note'        => null,
-            ]);
-
-            $holder = ($movement->from_employee_id || $movement->from_site_id) ? [
-                'employee_id' => $movement->from_employee_id,
-                'site_id'     => $movement->from_site_id,
-            ] : null;
-
-            $this->log(
-                $asset,
-                'returned',
-                $holder,
-                $note,
-                $conditionIn,
+            $doc = $this->documentService->createAndConfirm(
+                header: [
+                    'company_id'           => $asset->company_id,
+                    'type'                 => CustodyDocumentType::Return,
+                    'source'               => 'quick_action',
+                    'from_employee_id'     => $custody->employee_id,
+                    'from_site_id'         => $custody->site_id,
+                    'to_warehouse_id'      => $warehouseId,
+                    'occurred_at'          => $endedAt,
+                    'note'                 => $note,
+                    'attachments'          => $attachments ?: null,
+                    'creator_id'           => $performedBy,
+                    'confirmed_by_user_id' => $performedBy,
+                ],
+                lines: [[
+                    'asset_id'         => $asset->id,
+                    'product_id'       => $asset->product_id,
+                    'custody_id'       => $custody->id,
+                    'from_site_id'     => $custody->site_id,
+                    'quantity'         => $qty,
+                    'condition_before' => $custody->condition,
+                    'condition_after'  => $conditionIn,
+                    'unit_cost'        => $asset->unit_cost ?? $asset->cost,
+                    'note'             => $note,
+                ]],
             );
 
-            return $movement;
+            return $doc->movements->last();
         });
     }
 
-    public function scrap(Asset $asset, array $data = []): AssetMovement
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function scrap(Asset|AssetCustody $subject, array $data = []): AssetMovement
     {
-        return $this->terminate($asset, AssetStatus::Scrapped, MovementType::Scrapped, 'scrapped', $data);
-    }
-
-    public function markLost(Asset $asset, array $data = []): AssetMovement
-    {
-        return $this->terminate($asset, AssetStatus::Lost, MovementType::Lost, 'lost', $data);
+        return $this->writeOff($subject, AssetStatus::Scrapped, $data);
     }
 
     /**
-     * @param  array{company_id?: int|null, initial_placement?: string|null, warehouse_id?: int|null, site_id?: int|null, current_site_id?: int|null, employee_id?: int|null, current_employee_id?: int|null, issued_at?: mixed, occurred_at?: mixed, expected_return_at?: mixed, product_id?: int|null, tracking_mode?: string, mode?: string, items?: array<int, array<string, mixed>>, quantity?: int|null, condition?: AssetCondition|string|null, purchase_date?: mixed, warranty_until?: mixed, cost?: mixed, note?: string|null, name?: string|null, category?: string|null, model?: string|null}  $data
+     * @param  array<string, mixed>  $data
+     */
+    public function markLost(Asset|AssetCustody $subject, array $data = []): AssetMovement
+    {
+        return $this->writeOff($subject, AssetStatus::Lost, $data);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    protected function writeOff(Asset|AssetCustody $subject, AssetStatus $reason, array $data): AssetMovement
+    {
+        return DB::transaction(function () use ($subject, $reason, $data): AssetMovement {
+            $custody = null;
+
+            if ($subject instanceof AssetCustody) {
+                $custody = AssetCustody::withoutGlobalScopes()->whereKey($subject->getKey())->lockForUpdate()->firstOrFail();
+                $asset = $this->lockAsset($custody->asset);
+            } else {
+                $asset = $this->lockAsset($subject);
+
+                if (filled($data['custody_id'] ?? null)) {
+                    $custody = AssetCustody::withoutGlobalScopes()
+                        ->whereKey($data['custody_id'])
+                        ->where('asset_id', $asset->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+                } elseif ((float) $asset->available_quantity <= 0 && $asset->status === AssetStatus::Held) {
+                    $custodies = AssetCustody::withoutGlobalScopes()
+                        ->where('asset_id', $asset->id)
+                        ->lockForUpdate()
+                        ->get();
+
+                    if ($custodies->count() === 1) {
+                        $custody = $custodies->first();
+                    } elseif ($custodies->count() > 1) {
+                        $this->fail('custody_id', 'ambiguous-custody-holder');
+                    }
+                }
+            }
+
+            if (! in_array($asset->status, [AssetStatus::Available, AssetStatus::Held], true)) {
+                $this->fail('status', 'terminal');
+            }
+
+            $defaultQty = $custody ? (float) $custody->quantity : (float) $asset->available_quantity;
+            $qty = ($asset->isQuantityTracked() && filled($data['quantity'] ?? null))
+                ? (float) $data['quantity']
+                : $defaultQty;
+
+            if ($qty <= 0) {
+                $this->fail('quantity', 'quantity-must-be-positive');
+            }
+
+            $endedAt = $data['ended_at'] ?? $data['occurred_at'] ?? now();
+            $note = $data['note'] ?? $data['return_note'] ?? null;
+            $attachments = $this->normalizeAttachments($data['attachments'] ?? $data['return_attachments'] ?? null);
+            $performedBy = $data['performed_by_user_id'] ?? $data['ended_by_user_id'] ?? Auth::id();
+
+            $doc = $this->documentService->createAndConfirm(
+                header: [
+                    'company_id'           => $asset->company_id,
+                    'type'                 => CustodyDocumentType::WriteOff,
+                    'write_off_reason'     => $reason,
+                    'source'               => 'quick_action',
+                    'from_warehouse_id'    => $custody ? null : $asset->warehouse_id,
+                    'from_employee_id'     => $custody?->employee_id,
+                    'from_site_id'         => $custody?->site_id,
+                    'occurred_at'          => $endedAt,
+                    'note'                 => $note,
+                    'attachments'          => $attachments ?: null,
+                    'creator_id'           => $performedBy,
+                    'confirmed_by_user_id' => $performedBy,
+                ],
+                lines: [[
+                    'asset_id'         => $asset->id,
+                    'product_id'       => $asset->product_id,
+                    'custody_id'       => $custody?->id,
+                    'from_site_id'     => $custody?->site_id,
+                    'quantity'         => $qty,
+                    'condition_before' => $custody?->condition ?? $asset->condition,
+                    'condition_after'  => $reason === AssetStatus::Scrapped ? AssetCondition::Damaged : ($custody?->condition ?? $asset->condition),
+                    'unit_cost'        => $asset->unit_cost ?? $asset->cost,
+                    'note'             => $note,
+                ]],
+            );
+
+            return $doc->movements->last();
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
      * @return Collection<int, Asset>
      */
     public function bulkRegister(array $data): Collection
     {
         return DB::transaction(function () use ($data): Collection {
             $settings = app(AssetSettings::class);
-
             $companyId = (int) ($data['company_id'] ?? current_company_id() ?? 0);
 
             if ($companyId === 0) {
@@ -594,6 +504,10 @@ class AssetCustodyService
                 $this->fail('product_id', 'product-required');
             }
 
+            if ($product->isQuantityTracked()) {
+                $this->fail('product_id', 'bulk-unit-only');
+            }
+
             $mode = $this->bulkMode($data);
             $rows = $this->bulkRows($data, $mode, $settings);
 
@@ -605,103 +519,96 @@ class AssetCustodyService
             );
 
             $placement = $data['initial_placement'] ?? 'warehouse';
-
             $warehouseId = null;
-            $currentEmployeeId = null;
-            $currentSiteId = null;
-            $issuedAt = null;
-            $expectedReturnAt = null;
-            $status = AssetStatus::Available;
+            $holder = null;
+            $occurredAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
+            $expectedReturnAt = $data['expected_return_at'] ?? null;
+            $attachments = $this->normalizeAttachments($data['attachments'] ?? null);
 
-            if ($placement === 'site_asset') {
-                if (! $settings->enable_site_assets) {
-                    $this->fail('site_id', 'site-assets-disabled');
-                }
-                $currentSiteId = $data['current_site_id'] ?? $data['site_id'] ?? null;
-                $currentEmployeeId = null;
-                $status = AssetStatus::Held;
-                $issuedAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
-                $expectedReturnAt = null;
+            if (in_array($placement, ['site_asset', 'employee_custody'], true)) {
+                $holder = $this->resolvePlacementHolder(
+                    companyId: $companyId,
+                    placement: $placement,
+                    employeeId: $data['current_employee_id'] ?? $data['employee_id'] ?? null,
+                    siteId: $data['current_site_id'] ?? $data['site_id'] ?? null,
+                );
 
-                $dummy = new Asset([
-                    'company_id'          => $companyId,
-                    'product_id'          => (int) $productId,
-                    'status'              => AssetStatus::Held,
-                    'current_employee_id' => null,
-                    'current_site_id'     => $currentSiteId,
-                ]);
-                $this->validateHeldState($dummy);
-            } elseif ($placement === 'employee_custody') {
-                $currentEmployeeId = $data['current_employee_id'] ?? $data['employee_id'] ?? null;
-                $currentSiteId = $data['current_site_id'] ?? $data['site_id'] ?? null;
-                $status = AssetStatus::Held;
-                $issuedAt = $data['issued_at'] ?? $data['occurred_at'] ?? now();
-                $expectedReturnAt = $data['expected_return_at'] ?? null;
-                $this->assertExpectedReturnNotBeforeIssued($expectedReturnAt, $issuedAt);
-
-                if ($settings->require_expected_return_date && blank($expectedReturnAt)) {
-                    $this->fail('expected_return_at', 'expected-return-required');
-                }
-
-                if ($settings->prevent_duplicate_product_custody && filled($currentEmployeeId) && count($rows) > 1) {
+                if ($placement === 'employee_custody' && $settings->prevent_duplicate_product_custody && filled($holder['employee_id']) && count($rows) > 1) {
                     $this->fail('employee_id', 'duplicate-product-custody');
                 }
-
-                $dummy = new Asset([
-                    'company_id'          => $companyId,
-                    'product_id'          => (int) $productId,
-                    'status'              => AssetStatus::Held,
-                    'current_employee_id' => $currentEmployeeId,
-                    'current_site_id'     => $currentSiteId,
-                ]);
-                $this->validateHeldState($dummy);
             } else {
                 $warehouseId = $this->resolveWarehouseId($companyId, $data['warehouse_id'] ?? null);
-                $status = AssetStatus::Available;
             }
 
-            $initialAttachments = $this->normalizeAttachments($data['attachments'] ?? null);
-            if ($status === AssetStatus::Held && $settings->require_attachments_on_custody && $initialAttachments === []) {
-                $this->fail('attachments', 'attachments-required');
-            }
-
-            $shared = [
-                'company_id'          => $companyId,
-                'product_id'          => (int) $productId,
-                'status'              => $status,
-                'warehouse_id'        => $warehouseId,
-                'current_employee_id' => $currentEmployeeId,
-                'current_site_id'     => $currentSiteId,
-                'issued_at'           => $issuedAt,
-                'expected_return_at'  => $expectedReturnAt,
-                'condition'           => $condition,
-                'purchase_date'       => $data['purchase_date'] ?? null,
-                'warranty_until'      => $data['warranty_until'] ?? null,
-                'cost'                => filled($data['cost'] ?? null) && (float) $data['cost'] > 0 ? $data['cost'] : $product->cost,
-                'note'                => $data['note'] ?? null,
-                'creator_id'          => Auth::id(),
-            ];
+            $cost = filled($data['cost'] ?? null) && (float) $data['cost'] > 0 ? $data['cost'] : $product->cost;
+            $sharedNote = $data['note'] ?? null;
+            $creatorId = Auth::id();
 
             $assets = new Collection;
+            $docLines = [];
 
             foreach ($rows as $row) {
                 $rowCondition = filled($row['condition'] ?? null)
                     ? $this->resolveCondition($row['condition'], $condition)
                     : $condition;
+                $rowNote = filled($row['note'] ?? null) ? $row['note'] : $sharedNote;
 
                 $asset = new Asset([
-                    ...$shared,
-                    'asset_tag' => $row['asset_tag'],
-                    'serial_no' => $row['serial_no'],
-                    'condition' => $rowCondition,
-                    'note'      => filled($row['note'] ?? null) ? $row['note'] : $shared['note'],
+                    'company_id'           => $companyId,
+                    'product_id'           => (int) $productId,
+                    'status'               => $holder ? AssetStatus::Held : AssetStatus::Available,
+                    'warehouse_id'         => $warehouseId,
+                    'asset_tag'            => $row['asset_tag'],
+                    'serial_no'            => $row['serial_no'],
+                    'secondary_serial_no'  => $row['secondary_serial_no'],
+                    'condition'            => $rowCondition,
+                    'accounting_treatment' => $data['accounting_treatment'] ?? null,
+                    'purchase_date'        => $data['purchase_date'] ?? null,
+                    'warranty_until'       => $data['warranty_until'] ?? null,
+                    'cost'                 => $cost,
+                    'note'                 => $rowNote,
+                    'creator_id'           => $creatorId,
                 ]);
 
                 $asset->initialSourceType = AssetSourceType::Bulk;
-                $asset->initialAttachments = $initialAttachments ?: null;
+                $asset->initialAttachments = $attachments ?: null;
                 $asset->save();
 
                 $assets->push($asset);
+
+                if ($holder) {
+                    $docLines[] = [
+                        'asset_id'         => $asset->id,
+                        'product_id'       => $asset->product_id,
+                        'quantity'         => 1,
+                        'condition_before' => $asset->condition,
+                        'condition_after'  => $asset->condition,
+                        'unit_cost'        => $asset->unit_cost ?? $asset->cost,
+                        'note'             => $rowNote,
+                    ];
+                }
+            }
+
+            if ($holder && $docLines !== []) {
+                $this->documentService->createAndConfirm(
+                    header: [
+                        'company_id'           => $companyId,
+                        'type'                 => CustodyDocumentType::Issue,
+                        'source'               => 'quick_action',
+                        'from_warehouse_id'    => null,
+                        'to_employee_id'       => $holder['employee_id'],
+                        'to_site_id'           => $holder['site_id'],
+                        'occurred_at'          => $occurredAt,
+                        'expected_return_at'   => $expectedReturnAt,
+                        'note'                 => $sharedNote,
+                        'attachments'          => $attachments ?: null,
+                        'creator_id'           => $creatorId,
+                        'confirmed_by_user_id' => $creatorId,
+                    ],
+                    lines: $docLines,
+                    directRegistration: true,
+                    movementSourceType: AssetSourceType::Bulk,
+                );
             }
 
             return $assets;
@@ -709,52 +616,179 @@ class AssetCustodyService
     }
 
     /**
+     * @return array{0: Asset, 1: AssetCustody}
+     */
+    protected function resolveAssetAndCustody(Asset|AssetCustody $subject, mixed $custodyId = null): array
+    {
+        if ($subject instanceof AssetCustody) {
+            $custody = AssetCustody::withoutGlobalScopes()
+                ->whereKey($subject->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            return [$this->lockAsset($custody->asset), $custody];
+        }
+
+        $asset = $this->lockAsset($subject);
+
+        if ($asset->isConsumable()) {
+            $this->fail('asset', 'asset-not-held');
+        }
+
+        if (filled($custodyId)) {
+            $custody = AssetCustody::withoutGlobalScopes()
+                ->whereKey($custodyId)
+                ->where('asset_id', $asset->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $custody) {
+                $this->fail('asset', 'asset-not-held');
+            }
+
+            return [$asset, $custody];
+        }
+
+        $custodies = AssetCustody::withoutGlobalScopes()
+            ->where('asset_id', $asset->id)
+            ->lockForUpdate()
+            ->get();
+
+        if ($custodies->isEmpty()) {
+            $this->fail('asset', 'asset-not-held');
+        }
+
+        if ($custodies->count() > 1) {
+            $this->fail('custody_id', 'ambiguous-custody-holder');
+        }
+
+        return [$asset, $custodies->first()];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<int, array{employee_id: int|null, site_id: int|null}>
+     */
+    protected function resolveIssueRecipients(
+        Asset $asset,
+        array $data,
+        bool $isQuantityTracked,
+        bool $isConsumable,
+    ): array {
+        $settings = app(AssetSettings::class);
+        $siteId = filled($data['site_id'] ?? null) ? (int) $data['site_id'] : null;
+
+        if (($data['allocation_mode'] ?? null) === 'site_asset') {
+            if (! $settings->enable_site_assets) {
+                $this->fail('site_id', 'site-assets-disabled');
+            }
+
+            if (blank($siteId)) {
+                $this->fail('site_id', 'site-required');
+            }
+
+            return [['employee_id' => null, 'site_id' => $siteId]];
+        }
+
+        $employeeIds = $data['employee_ids'] ?? null;
+
+        if (! is_array($employeeIds)) {
+            $employeeIds = filled($data['employee_id'] ?? null) ? [$data['employee_id']] : [];
+        }
+
+        $employeeIds = collect($employeeIds)
+            ->map(fn ($id): int => (int) $id)
+            ->filter()
+            ->unique()
+            ->values();
+
+        if ($employeeIds->isEmpty() && filled($siteId)) {
+            $site = AssetSite::withoutGlobalScopes()->whereNull('deleted_at')->find($siteId);
+
+            if ($site && filled($site->default_custodian_employee_id)) {
+                $employeeIds = collect([(int) $site->default_custodian_employee_id]);
+            } elseif ($site && $site->usage_type === AssetSiteUsage::AssetLocation && ! array_key_exists('allocation_mode', $data)) {
+                return [['employee_id' => null, 'site_id' => $siteId]];
+            }
+        }
+
+        if ($employeeIds->isEmpty()) {
+            $this->fail('employee_id', 'employee-required');
+        }
+
+        if (! $isQuantityTracked && $employeeIds->count() > 1) {
+            $this->fail('employee_id', 'single-employee-only-for-assets');
+        }
+
+        if ($isConsumable && ! $settings->enable_consumables_batch_issue && $employeeIds->count() > 1) {
+            $this->fail('employee_id', 'batch-issue-disabled');
+        }
+
+        return $employeeIds
+            ->map(fn (int $employeeId): array => [
+                'employee_id' => $employeeId,
+                'site_id'     => $siteId,
+            ])
+            ->all();
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      * @return array{employee_id: int|null, site_id: int|null}
      */
-    protected function resolveHolder(Asset $asset, array $data): array
+    protected function resolveTargetHolder(int $companyId, array $data): array
     {
         $allocationMode = $data['allocation_mode'] ?? null;
-        $siteId = $data['site_id'] ?? null;
-        $employeeId = $data['employee_id'] ?? null;
+        $siteId = filled($data['site_id'] ?? null) ? (int) $data['site_id'] : null;
+        $employeeId = filled($data['employee_id'] ?? null) ? (int) $data['employee_id'] : null;
 
         if ($allocationMode === 'site_asset') {
             if (! app(AssetSettings::class)->enable_site_assets) {
                 $this->fail('site_id', 'site-assets-disabled');
             }
-            $employeeId = null;
+
             if (blank($siteId)) {
                 $this->fail('site_id', 'site-required');
             }
-        } else {
-            if (blank($employeeId) && filled($siteId)) {
-                $site = AssetSite::withoutGlobalScopes()->whereNull('deleted_at')->find($siteId);
 
-                if ($site && $site->default_custodian_employee_id) {
-                    $employeeId = $site->default_custodian_employee_id;
-                } elseif ($site && $site->usage_type === AssetSiteUsage::AssetLocation && ! array_key_exists('allocation_mode', $data)) {
-                    $employeeId = null;
-                }
-            }
+            return ['employee_id' => null, 'site_id' => $siteId];
+        }
 
-            if (blank($employeeId) && blank($siteId)) {
-                $this->fail('employee_id', 'employee-required');
+        if (blank($employeeId) && filled($siteId)) {
+            $site = AssetSite::withoutGlobalScopes()->whereNull('deleted_at')->find($siteId);
+
+            if ($site && $site->default_custodian_employee_id) {
+                $employeeId = (int) $site->default_custodian_employee_id;
+            } elseif ($site && $site->usage_type === AssetSiteUsage::AssetLocation && ! array_key_exists('allocation_mode', $data)) {
+                $employeeId = null;
             }
         }
 
-        $dummy = new Asset([
-            'company_id'          => $asset->company_id,
-            'product_id'          => $asset->product_id,
-            'current_employee_id' => filled($employeeId) ? (int) $employeeId : null,
-            'current_site_id'     => filled($siteId) ? (int) $siteId : null,
-            'status'              => AssetStatus::Held,
-        ]);
-        if ($asset->exists) {
-            $dummy->id = $asset->id;
-            $dummy->exists = true;
+        if (blank($employeeId) && blank($siteId)) {
+            $this->fail('employee_id', 'employee-required');
         }
 
-        $this->validateHeldState($dummy);
+        $this->documentService->validateHolder($companyId, $employeeId, $siteId);
+
+        return ['employee_id' => $employeeId, 'site_id' => $siteId];
+    }
+
+    /**
+     * @return array{employee_id: int|null, site_id: int|null}
+     */
+    protected function resolvePlacementHolder(int $companyId, string $placement, mixed $employeeId, mixed $siteId): array
+    {
+        if ($placement === 'site_asset') {
+            if (! app(AssetSettings::class)->enable_site_assets) {
+                $this->fail('site_id', 'site-assets-disabled');
+            }
+
+            if (blank($siteId)) {
+                $this->fail('site_id', 'site-required');
+            }
+
+            return ['employee_id' => null, 'site_id' => (int) $siteId];
+        }
 
         return [
             'employee_id' => filled($employeeId) ? (int) $employeeId : null,
@@ -792,19 +826,6 @@ class AssetCustodyService
         return (int) $warehouse->id;
     }
 
-    /**
-     * @param  array{employee_id: int|null, site_id: int|null}  $holder
-     */
-    protected function assertDifferentHolder(Asset $asset, array $holder): void
-    {
-        $sameEmployee = (int) ($asset->current_employee_id ?? 0) === (int) ($holder['employee_id'] ?? 0);
-        $sameSite = (int) ($asset->current_site_id ?? 0) === (int) ($holder['site_id'] ?? 0);
-
-        if ($sameEmployee && $sameSite) {
-            $this->fail(blank($holder['employee_id']) ? 'site_id' : 'employee_id', 'same-holder');
-        }
-    }
-
     protected function resolveCondition(mixed $condition, AssetCondition|string|null $default = null): AssetCondition
     {
         if ($condition instanceof AssetCondition) {
@@ -827,89 +848,10 @@ class AssetCustodyService
         return AssetCondition::New;
     }
 
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    protected function terminate(
-        Asset $asset,
-        AssetStatus $status,
-        MovementType $movementType,
-        string $chatterKey,
-        array $data,
-    ): AssetMovement {
-        return DB::transaction(function () use ($asset, $status, $movementType, $chatterKey, $data): AssetMovement {
-            $asset = $this->lockAsset($asset);
-
-            if (! in_array($asset->status, [AssetStatus::Available, AssetStatus::Held], true)) {
-                $this->fail('status', 'terminal');
-            }
-
-            $endedAt = $data['ended_at'] ?? $data['occurred_at'] ?? now();
-
-            if ($asset->status === AssetStatus::Held) {
-                $this->assertNotBeforeIssued($endedAt, $asset->issued_at);
-            }
-
-            $attachments = $this->normalizeAttachments($data['attachments'] ?? $data['return_attachments'] ?? null);
-
-            $settings = app(AssetSettings::class);
-
-            if ($settings->require_attachments_on_termination && $attachments === []) {
-                $this->fail('attachments', 'termination-attachments-required');
-            }
-
-            if ($movementType === MovementType::Scrapped && $settings->require_attachments_on_damage && $attachments === []) {
-                $this->fail('attachments', 'damage-attachments-required');
-            }
-
-            if ($settings->restrict_termination_to_managers && Auth::check() && ! Auth::user()->can('terminate', $asset)) {
-                $this->fail('status', 'termination-manager-required');
-            }
-
-            $condition = $movementType === MovementType::Scrapped ? AssetCondition::Damaged : $asset->condition;
-            $note = $data['note'] ?? $data['return_note'] ?? null;
-
-            $movement = AssetMovement::query()->create([
-                'company_id'           => $asset->company_id,
-                'asset_id'             => $asset->id,
-                'type'                 => $movementType,
-                'quantity'             => $asset->quantity ?? 1,
-                'from_warehouse_id'    => $asset->warehouse_id,
-                'from_employee_id'     => $asset->current_employee_id,
-                'from_site_id'         => $asset->current_site_id,
-                'condition'            => $condition,
-                'occurred_at'          => $endedAt,
-                'performed_by_user_id' => $data['performed_by_user_id'] ?? $data['ended_by_user_id'] ?? Auth::id(),
-                'note'                 => $note,
-                'attachments'          => $attachments ?: null,
-            ]);
-
-            $asset->update([
-                'status'              => $status,
-                'quantity'            => $asset->isConsumable() ? 0 : 1,
-                'condition'           => $condition,
-                'warehouse_id'        => null,
-                'current_employee_id' => null,
-                'current_site_id'     => null,
-                'issued_at'           => null,
-                'expected_return_at'  => null,
-                'custody_note'        => null,
-            ]);
-
-            $holder = ($movement->from_employee_id || $movement->from_site_id) ? [
-                'employee_id' => $movement->from_employee_id,
-                'site_id'     => $movement->from_site_id,
-            ] : null;
-
-            $this->log($asset, $chatterKey, $holder, $note);
-
-            return $movement;
-        });
-    }
-
     protected function lockAsset(Asset $asset): Asset
     {
         return Asset::withoutGlobalScopes()
+            ->with('product')
             ->whereKey($asset->getKey())
             ->whereNull('deleted_at')
             ->lockForUpdate()
@@ -936,7 +878,7 @@ class AssetCustodyService
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array<int, array{asset_tag: string|null, serial_no: string|null, condition?: mixed, note?: string|null}>
+     * @return array<int, array{asset_tag: string|null, serial_no: string|null, secondary_serial_no: string|null, condition?: mixed, note?: string|null}>
      */
     protected function bulkRows(array $data, string $mode, AssetSettings $settings): array
     {
@@ -949,17 +891,18 @@ class AssetCustodyService
                 }
 
                 $rows[] = [
-                    'asset_tag' => $this->cleanValue($item['asset_tag'] ?? $item['tag'] ?? null),
-                    'serial_no' => $this->cleanValue($item['serial_no'] ?? $item['serial'] ?? null),
-                    'condition' => $item['condition'] ?? null,
-                    'note'      => $this->cleanValue($item['note'] ?? null),
+                    'asset_tag'           => $this->cleanValue($item['asset_tag'] ?? $item['tag'] ?? null),
+                    'serial_no'           => $this->cleanValue($item['serial_no'] ?? $item['serial'] ?? null),
+                    'secondary_serial_no' => $this->cleanValue($item['secondary_serial_no'] ?? null),
+                    'condition'           => $item['condition'] ?? null,
+                    'note'                => $this->cleanValue($item['note'] ?? null),
                 ];
             }
         } else {
             $quantity = (int) ($data['quantity'] ?? 0);
 
             for ($index = 0; $index < $quantity; $index++) {
-                $rows[] = ['asset_tag' => null, 'serial_no' => null];
+                $rows[] = ['asset_tag' => null, 'serial_no' => null, 'secondary_serial_no' => null];
             }
         }
 
@@ -1007,14 +950,16 @@ class AssetCustodyService
     }
 
     /**
-     * @param  array<int, array{asset_tag: string|null, serial_no: string|null}>  $rows
+     * @param  array<int, array{asset_tag: string|null, serial_no: string|null, secondary_serial_no: string|null}>  $rows
      */
     protected function assertBulkUniqueness(int $companyId, array $rows): void
     {
         $serials = collect($rows)->pluck('serial_no')->filter(fn ($value) => filled($value))->values();
+        $secondarySerials = collect($rows)->pluck('secondary_serial_no')->filter(fn ($value) => filled($value))->values();
+        $serialIdentifiers = $serials->merge($secondarySerials);
         $tags = collect($rows)->pluck('asset_tag')->filter(fn ($value) => filled($value))->values();
 
-        $duplicates = $this->duplicates($serials)
+        $duplicates = $this->duplicates($serialIdentifiers)
             ->merge($this->duplicates($tags))
             ->unique()
             ->values();
@@ -1023,17 +968,30 @@ class AssetCustodyService
             $this->fail('items', 'bulk-duplicate-in-batch', ['values' => $duplicates->implode(', ')]);
         }
 
-        $existingSerials = Asset::withTrashed()
+        $identifiers = $serialIdentifiers->unique()->all();
+        $existingSerials = Asset::withoutGlobalScopes()
+            ->withTrashed()
             ->where('company_id', $companyId)
-            ->whereIn('serial_no', $serials->unique()->all())
+            ->whereIn('serial_no', $identifiers)
             ->pluck('serial_no');
 
-        $existingTags = Asset::withTrashed()
+        $existingSecondarySerials = Asset::withoutGlobalScopes()
+            ->withTrashed()
+            ->where('company_id', $companyId)
+            ->whereIn('secondary_serial_no', $identifiers)
+            ->pluck('secondary_serial_no');
+
+        $existingTags = Asset::withoutGlobalScopes()
+            ->withTrashed()
             ->where('company_id', $companyId)
             ->whereIn('asset_tag', $tags->unique()->all())
             ->pluck('asset_tag');
 
-        $existing = $existingSerials->merge($existingTags)->unique()->values();
+        $existing = $existingSerials
+            ->merge($existingSecondarySerials)
+            ->merge($existingTags)
+            ->unique()
+            ->values();
 
         if ($existing->isNotEmpty()) {
             $this->fail('items', 'bulk-duplicate-in-database', ['values' => $existing->implode(', ')]);
@@ -1069,84 +1027,7 @@ class AssetCustodyService
      */
     public function normalizeAttachments(mixed $attachments): array
     {
-        if (blank($attachments)) {
-            return [];
-        }
-
-        if (is_string($attachments)) {
-            $decoded = json_decode($attachments, true);
-            $attachments = is_array($decoded) ? $decoded : [$attachments];
-        }
-
-        return array_values(array_filter((array) $attachments, fn ($item) => filled($item)));
-    }
-
-    /**
-     * @param  array{employee_id?: int|null, site_id?: int|null}|null  $holder
-     */
-    protected function log(
-        Asset $asset,
-        string $event,
-        ?array $holder = null,
-        ?string $note = null,
-        ?AssetCondition $condition = null,
-    ): void {
-        $message = __("assets::services/asset-custody.chatter.{$event}", [
-            'holder'    => $holder ? $this->holderLabel($holder) : '',
-            'condition' => $condition?->getLabel() ?? '',
-        ]);
-
-        if (filled($note)) {
-            $message .= '<br>'.nl2br(e($note));
-        }
-
-        $asset->addMessage([
-            'body' => $message,
-            'type' => 'comment',
-        ]);
-    }
-
-    /**
-     * @param  array{employee_id?: int|null, site_id?: int|null}  $holder
-     */
-    protected function holderLabel(array $holder): string
-    {
-        $employee = filled($holder['employee_id'] ?? null)
-            ? Employee::query()->whereKey($holder['employee_id'])->value('name')
-            : null;
-
-        $site = filled($holder['site_id'] ?? null)
-            ? (AssetSite::query()->whereKey($holder['site_id'])->value('full_name')
-                ?? AssetSite::query()->whereKey($holder['site_id'])->value('name'))
-            : null;
-
-        if ($employee && $site) {
-            return "{$employee} — {$site}";
-        }
-
-        return $employee ?: ($site ?: '');
-    }
-
-    protected function assertNotBeforeIssued(mixed $endedAt, mixed $issuedAt, string $field = 'ended_at'): void
-    {
-        if (blank($endedAt) || blank($issuedAt)) {
-            return;
-        }
-
-        if (Carbon::parse($endedAt)->lt(Carbon::parse($issuedAt))) {
-            $this->fail($field, 'ended-before-issued');
-        }
-    }
-
-    protected function assertExpectedReturnNotBeforeIssued(mixed $expectedReturnAt, mixed $issuedAt): void
-    {
-        if (blank($expectedReturnAt) || blank($issuedAt)) {
-            return;
-        }
-
-        if (Carbon::parse($expectedReturnAt)->startOfDay()->lt(Carbon::parse($issuedAt)->startOfDay())) {
-            $this->fail('expected_return_at', 'expected-return-before-issued');
-        }
+        return $this->documentService->normalizeAttachments($attachments);
     }
 
     protected function fail(string $field, string $key, array $replace = []): never

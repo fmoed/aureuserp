@@ -251,6 +251,9 @@ return new class extends Migration
                 ->constrained('asset_categories')
                 ->restrictOnDelete();
 
+            $table->string('type')->default('asset')->index();
+            $table->string('tracking_mode')->default('unit')->index();
+            $table->string('default_accounting_treatment')->nullable()->index();
             $table->string('name');
             $table->string('model')->nullable();
             $table->decimal('cost', 15, 4)->nullable()->default(0);
@@ -266,6 +269,8 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->index(['company_id', 'category_id']);
+            $table->index(['company_id', 'name']);
+            $table->index(['company_id', 'type', 'is_active']);
             $table->index(['company_id', 'is_active']);
         });
     }

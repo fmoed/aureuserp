@@ -28,6 +28,8 @@ class AssetMovement extends Model
     protected $fillable = [
         'company_id',
         'asset_id',
+        'custody_document_id',
+        'custody_document_line_id',
         'type',
         'quantity',
         'source_type',
@@ -132,6 +134,16 @@ class AssetMovement extends Model
     public function asset(): BelongsTo
     {
         return $this->belongsTo(Asset::class)->withTrashed();
+    }
+
+    public function custodyDocument(): BelongsTo
+    {
+        return $this->belongsTo(CustodyDocument::class, 'custody_document_id');
+    }
+
+    public function custodyDocumentLine(): BelongsTo
+    {
+        return $this->belongsTo(CustodyDocumentLine::class, 'custody_document_line_id');
     }
 
     public function reference(): MorphTo

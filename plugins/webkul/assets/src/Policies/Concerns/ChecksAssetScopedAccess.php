@@ -2,6 +2,7 @@
 
 namespace Webkul\Asset\Policies\Concerns;
 
+use Closure;
 use Webkul\Security\Enums\PermissionType;
 use Webkul\Security\Models\User;
 use Webkul\Security\Traits\HasScopedPermissions;
@@ -16,13 +17,17 @@ trait ChecksAssetScopedAccess
     protected static array $authorizedUserIdsCache = [];
 
     /**
-     * @param  array<int, int|null>  $candidateUserIds
+     * @param  array<int, int|null>|Closure(): array<int, int|null>  $candidateUserIds
      */
-    protected function hasScopedUserAccess(User $user, array $candidateUserIds): bool
+    protected function hasScopedUserAccess(User $user, array|Closure $candidateUserIds): bool
     {
         if (! $user->resource_permission || $this->hasGlobalAccess($user)) {
             return true;
         }
+
+        $candidateUserIds = $candidateUserIds instanceof Closure
+            ? $candidateUserIds()
+            : $candidateUserIds;
 
         $candidates = array_values(array_filter($candidateUserIds, fn (?int $id): bool => $id !== null));
 

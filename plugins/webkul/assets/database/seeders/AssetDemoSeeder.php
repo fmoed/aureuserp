@@ -7,11 +7,14 @@ use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetSiteUsage;
 use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetCategory;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetMovement;
 use Webkul\Asset\Models\AssetProduct;
 use Webkul\Asset\Models\AssetSite;
 use Webkul\Asset\Models\AssetSiteType;
 use Webkul\Asset\Models\AssetWarehouse;
+use Webkul\Asset\Models\CustodyDocument;
+use Webkul\Asset\Models\CustodyDocumentLine;
 use Webkul\Asset\Services\AssetCustodyService;
 use Webkul\Asset\Settings\AssetSettings;
 use Webkul\Employee\Database\Seeders\DepartmentSeeder;
@@ -139,8 +142,14 @@ class AssetDemoSeeder extends Seeder
         $emily = $emily ?? $activeEmployees->get(4) ?? $paul;
         $michael = $michael ?? $activeEmployees->get(5) ?? $paul;
 
-        AssetMovement::query()->where('company_id', $company->id)->delete();
-        Asset::withTrashed()->where('company_id', $company->id)->forceDelete();
+        AssetMovement::withoutEvents(fn () => AssetMovement::query()->where('company_id', $company->id)->delete());
+        AssetCustody::withoutEvents(fn () => AssetCustody::query()->where('company_id', $company->id)->delete());
+        CustodyDocumentLine::withoutEvents(fn () => CustodyDocumentLine::query()->whereIn(
+            'custody_document_id',
+            CustodyDocument::query()->where('company_id', $company->id)->pluck('id')
+        )->delete());
+        CustodyDocument::withoutEvents(fn () => CustodyDocument::query()->where('company_id', $company->id)->delete());
+        Asset::withoutEvents(fn () => Asset::withTrashed()->where('company_id', $company->id)->forceDelete());
         AssetProduct::withTrashed()->where('company_id', $company->id)->forceDelete();
         AssetWarehouse::withTrashed()->where('company_id', $company->id)->forceDelete();
         AssetSite::withTrashed()->where('company_id', $company->id)->update(['parent_id' => null]);

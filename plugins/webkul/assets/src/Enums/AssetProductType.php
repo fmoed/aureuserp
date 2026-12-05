@@ -3,10 +3,11 @@
 namespace Webkul\Asset\Enums;
 
 use Filament\Support\Contracts\HasColor;
+use Filament\Support\Contracts\HasDescription;
 use Filament\Support\Contracts\HasIcon;
 use Filament\Support\Contracts\HasLabel;
 
-enum AssetProductType: string implements HasColor, HasIcon, HasLabel
+enum AssetProductType: string implements HasColor, HasDescription, HasIcon, HasLabel
 {
     case Asset = 'asset';
 
@@ -17,6 +18,14 @@ enum AssetProductType: string implements HasColor, HasIcon, HasLabel
         return match ($this) {
             self::Asset      => __('assets::enums/asset-product-type.asset'),
             self::Consumable => __('assets::enums/asset-product-type.consumable'),
+        };
+    }
+
+    public function getDescription(): string
+    {
+        return match ($this) {
+            self::Asset      => __('assets::enums/asset-product-type.asset-description'),
+            self::Consumable => __('assets::enums/asset-product-type.consumable-description'),
         };
     }
 
@@ -34,5 +43,16 @@ enum AssetProductType: string implements HasColor, HasIcon, HasLabel
             self::Asset      => 'heroicon-m-cube',
             self::Consumable => 'heroicon-m-archive-box',
         };
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function descriptions(): array
+    {
+        return [
+            self::Asset->value      => self::Asset->getDescription(),
+            self::Consumable->value => self::Consumable->getDescription(),
+        ];
     }
 }

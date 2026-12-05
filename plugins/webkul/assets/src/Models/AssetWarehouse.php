@@ -73,6 +73,10 @@ class AssetWarehouse extends Model
 
             if ($warehouse->isDirty('company_id')) {
                 $isReferenced = Asset::withoutGlobalScopes()->withTrashed()->where('warehouse_id', $warehouse->id)->exists()
+                    || CustodyDocument::withoutGlobalScopes()->where(function ($q) use ($warehouse) {
+                        $q->where('from_warehouse_id', $warehouse->id)
+                            ->orWhere('to_warehouse_id', $warehouse->id);
+                    })->exists()
                     || AssetMovement::withoutGlobalScopes()->where(function ($q) use ($warehouse) {
                         $q->where('from_warehouse_id', $warehouse->id)
                             ->orWhere('to_warehouse_id', $warehouse->id);
@@ -97,12 +101,16 @@ class AssetWarehouse extends Model
         static::deleting(function (self $warehouse): void {
             if ($warehouse->isForceDeleting()) {
                 $hasAssets = Asset::withoutGlobalScopes()->withTrashed()->where('warehouse_id', $warehouse->id)->exists();
+                $hasDocuments = CustodyDocument::withoutGlobalScopes()->where(function ($q) use ($warehouse) {
+                    $q->where('from_warehouse_id', $warehouse->id)
+                        ->orWhere('to_warehouse_id', $warehouse->id);
+                })->exists();
                 $hasMovements = AssetMovement::withoutGlobalScopes()->where(function ($q) use ($warehouse) {
                     $q->where('from_warehouse_id', $warehouse->id)
                         ->orWhere('to_warehouse_id', $warehouse->id);
                 })->exists();
 
-                if ($hasAssets || $hasMovements) {
+                if ($hasAssets || $hasDocuments || $hasMovements) {
                     throw ValidationException::withMessages([
                         'warehouse' => __('assets::models/asset-warehouse.deletion.referenced'),
                     ]);
@@ -111,7 +119,15 @@ class AssetWarehouse extends Model
                 return;
             }
 
-            if (Asset::withoutGlobalScopes()->where('warehouse_id', $warehouse->id)->exists()) {
+            $hasDraftDocuments = CustodyDocument::withoutGlobalScopes()
+                ->where('status', 'draft')
+                ->where(function ($q) use ($warehouse) {
+                    $q->where('from_warehouse_id', $warehouse->id)
+                        ->orWhere('to_warehouse_id', $warehouse->id);
+                })
+                ->exists();
+
+            if (Asset::withoutGlobalScopes()->where('warehouse_id', $warehouse->id)->exists() || $hasDraftDocuments) {
                 throw ValidationException::withMessages([
                     'warehouse' => __('assets::models/asset-warehouse.deletion.referenced'),
                 ]);

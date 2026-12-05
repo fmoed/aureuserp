@@ -13,7 +13,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Database\Factories\AssetSiteFactory;
 use Webkul\Asset\Enums\AssetSiteUsage;
-use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Chatter\Traits\HasChatter;
 use Webkul\Chatter\Traits\HasLogActivity;
 use Webkul\Employee\Models\Employee;
@@ -93,7 +92,7 @@ class AssetSite extends Model
     /**
      * @param  int|array<int>  $siteIds
      */
-    public static function applySubtreeFilter(Builder $query, int|array $siteIds, string $column = 'current_site_id'): Builder
+    public static function applySubtreeFilter(Builder $query, int|array $siteIds, string $column = 'site_id'): Builder
     {
         $subtreeIds = static::subtreeIds($siteIds);
 
@@ -154,7 +153,11 @@ class AssetSite extends Model
             if ($site->isDirty('company_id')) {
                 $hasChildren = static::withoutGlobalScopes()->withTrashed()->where('parent_id', $site->id)->exists();
                 $isReferenced = $hasChildren
-                    || Asset::withoutGlobalScopes()->withTrashed()->whereIn('current_site_id', $subtreeIds)->exists()
+                    || AssetCustody::withoutGlobalScopes()->whereIn('site_id', $subtreeIds)->exists()
+                    || CustodyDocument::withoutGlobalScopes()->where(function (Builder $q) use ($subtreeIds): void {
+                        $q->whereIn('from_site_id', $subtreeIds)
+                            ->orWhereIn('to_site_id', $subtreeIds);
+                    })->exists()
                     || AssetMovement::withoutGlobalScopes()->where(function (Builder $q) use ($subtreeIds): void {
                         $q->whereIn('from_site_id', $subtreeIds)
                             ->orWhereIn('to_site_id', $subtreeIds);
@@ -168,7 +171,7 @@ class AssetSite extends Model
             }
 
             if ($site->isDirty('is_active') && ! $site->is_active) {
-                if (Asset::withoutGlobalScopes()->where('status', AssetStatus::Held)->whereIn('current_site_id', $subtreeIds)->exists()) {
+                if (AssetCustody::withoutGlobalScopes()->whereIn('site_id', $subtreeIds)->exists()) {
                     throw ValidationException::withMessages([
                         'is_active' => __('assets::models/asset-site.deactivation.open-custody'),
                     ]);
@@ -176,7 +179,7 @@ class AssetSite extends Model
             }
 
             if ($site->isDirty('usage_type') && $site->usage_type === AssetSiteUsage::CustodyZone) {
-                if (Asset::withoutGlobalScopes()->where('status', AssetStatus::Held)->whereNull('current_employee_id')->whereIn('current_site_id', $subtreeIds)->exists()) {
+                if (AssetCustody::withoutGlobalScopes()->whereNull('employee_id')->whereIn('site_id', $subtreeIds)->exists()) {
                     throw ValidationException::withMessages([
                         'usage_type' => __('assets::models/asset-site.usage.has-fixed-assets'),
                     ]);
@@ -184,7 +187,7 @@ class AssetSite extends Model
             }
 
             if ($site->isDirty('usage_type') && $site->usage_type === AssetSiteUsage::AssetLocation) {
-                if (Asset::withoutGlobalScopes()->where('status', AssetStatus::Held)->whereNotNull('current_employee_id')->whereIn('current_site_id', $subtreeIds)->exists()) {
+                if (AssetCustody::withoutGlobalScopes()->whereNotNull('employee_id')->whereIn('site_id', $subtreeIds)->exists()) {
                     throw ValidationException::withMessages([
                         'usage_type' => __('assets::models/asset-site.usage.has-custody-assets'),
                     ]);
@@ -220,10 +223,11 @@ class AssetSite extends Model
         static::deleting(function (self $site): void {
             if ($site->isForceDeleting()) {
                 $hasChildren = static::withoutGlobalScopes()->withTrashed()->where('parent_id', $site->id)->exists();
-                $hasAssets = Asset::withoutGlobalScopes()
-                    ->withTrashed()
-                    ->where('current_site_id', $site->id)
-                    ->exists();
+                $hasCustodies = AssetCustody::withoutGlobalScopes()->where('site_id', $site->id)->exists();
+                $hasDocuments = CustodyDocument::withoutGlobalScopes()
+                    ->where(fn (Builder $q) => $q->where('from_site_id', $site->id)->orWhere('to_site_id', $site->id))
+                    ->exists()
+                    || CustodyDocumentLine::query()->where('from_site_id', $site->id)->exists();
 
                 $hasMovements = AssetMovement::withoutGlobalScopes()
                     ->where(function (Builder $q) use ($site): void {
@@ -232,7 +236,7 @@ class AssetSite extends Model
                     })
                     ->exists();
 
-                if ($hasChildren || $hasAssets || $hasMovements) {
+                if ($hasChildren || $hasCustodies || $hasDocuments || $hasMovements) {
                     throw ValidationException::withMessages([
                         'site' => __('assets::models/asset-site.deletion.referenced'),
                     ]);
@@ -242,9 +246,13 @@ class AssetSite extends Model
             }
 
             $hasActiveChildren = static::withoutGlobalScopes()->whereNull('deleted_at')->where('parent_id', $site->id)->exists();
-            $hasActiveAssets = Asset::withoutGlobalScopes()->where('current_site_id', $site->id)->exists();
+            $hasActiveCustodies = AssetCustody::withoutGlobalScopes()->where('site_id', $site->id)->exists();
+            $hasDraftDocuments = CustodyDocument::withoutGlobalScopes()
+                ->where('status', 'draft')
+                ->where(fn (Builder $q) => $q->where('from_site_id', $site->id)->orWhere('to_site_id', $site->id))
+                ->exists();
 
-            if ($hasActiveChildren || $hasActiveAssets) {
+            if ($hasActiveChildren || $hasActiveCustodies || $hasDraftDocuments) {
                 throw ValidationException::withMessages([
                     'site' => __('assets::models/asset-site.deletion.referenced'),
                 ]);
@@ -343,9 +351,9 @@ class AssetSite extends Model
         return $this->belongsTo(Employee::class, 'default_custodian_employee_id')->withTrashed();
     }
 
-    public function assets(): HasMany
+    public function custodies(): HasMany
     {
-        return $this->hasMany(Asset::class, 'current_site_id');
+        return $this->hasMany(AssetCustody::class, 'site_id');
     }
 
     public function creator(): BelongsTo

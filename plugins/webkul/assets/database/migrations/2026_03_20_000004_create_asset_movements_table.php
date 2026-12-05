@@ -19,7 +19,18 @@ return new class extends Migration
                 ->constrained('assets')
                 ->restrictOnDelete();
 
+            $table->foreignId('custody_document_id')
+                ->nullable()
+                ->constrained('custody_documents')
+                ->restrictOnDelete();
+
+            $table->foreignId('custody_document_line_id')
+                ->nullable()
+                ->constrained('custody_document_lines')
+                ->restrictOnDelete();
+
             $table->string('type')->index();
+            $table->decimal('quantity', 15, 4)->default(1);
             $table->string('source_type')->nullable();
             $table->nullableMorphs('reference');
 
@@ -66,8 +77,14 @@ return new class extends Migration
             $table->json('attachments')->nullable();
             $table->timestamps();
 
+            $table->index(['company_id', 'occurred_at']);
             $table->index(['company_id', 'type']);
+            $table->index(['company_id', 'from_employee_id']);
+            $table->index(['company_id', 'to_employee_id']);
+            $table->index(['company_id', 'from_site_id']);
+            $table->index(['company_id', 'to_site_id']);
             $table->index(['asset_id', 'occurred_at']);
+            $table->index(['custody_document_id']);
         });
     }
 

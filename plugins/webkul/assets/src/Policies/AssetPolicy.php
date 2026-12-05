@@ -85,33 +85,44 @@ class AssetPolicy
 
     public function issue(User $user, Asset $asset): bool
     {
-        return $this->update($user, $asset);
+        if (! $this->canManageCustodyOperations($user)) {
+            return false;
+        }
+
+        return $this->hasAssetScopeAccess($user, $asset);
     }
 
     public function transfer(User $user, Asset $asset): bool
     {
-        if ($asset->isConsumable()) {
+        if ($asset->isConsumable() || ! $this->canManageCustodyOperations($user)) {
             return false;
         }
 
-        return $this->update($user, $asset);
+        return $this->hasAssetScopeAccess($user, $asset);
     }
 
     public function return(User $user, Asset $asset): bool
     {
-        if ($asset->isConsumable()) {
+        if ($asset->isConsumable() || ! $this->canManageCustodyOperations($user)) {
             return false;
         }
 
-        return $this->update($user, $asset);
+        return $this->hasAssetScopeAccess($user, $asset);
     }
 
     public function terminate(User $user, Asset $asset): bool
     {
-        if (! $this->delete($user, $asset)) {
+        $hasDeleteAbility = $user->can('delete_asset_asset') || $user->can('delete_asset_custody::document');
+
+        if (! $hasDeleteAbility || ! $this->hasAssetScopeAccess($user, $asset)) {
             return false;
         }
 
+        return static::passesTerminationGovernance($user, (float) ($asset->cost ?? 0));
+    }
+
+    public static function passesTerminationGovernance(User $user, float $totalCost): bool
+    {
         $settings = app(AssetSettings::class);
 
         if (! empty($settings->restrict_termination_to_managers)) {
@@ -119,7 +130,7 @@ class AssetPolicy
 
             $requiresManager = blank($threshold)
                 || (float) $threshold <= 0.0
-                || (float) $asset->cost >= (float) $threshold;
+                || $totalCost >= (float) $threshold;
 
             if ($requiresManager) {
                 return in_array($user->resource_permission, [
@@ -132,13 +143,33 @@ class AssetPolicy
         return true;
     }
 
+    protected function canManageCustodyOperations(User $user): bool
+    {
+        return $user->can('create_asset_custody::document')
+            || $user->can('update_asset_custody::document')
+            || $user->can('update_asset_asset');
+    }
+
     protected function hasAssetScopeAccess(User $user, Asset $asset): bool
     {
-        return $this->hasScopedUserAccess($user, [
+        if (! $user->resource_permission || $this->hasGlobalAccess($user)) {
+            return true;
+        }
+
+        $candidates = [
             $asset->creator_id,
-            $asset->currentEmployee?->user_id,
             $asset->warehouse?->custodian?->user_id,
-            $asset->currentSite?->defaultCustodian?->user_id,
-        ]);
+        ];
+
+        $custodies = $asset->relationLoaded('custodies')
+            ? $asset->custodies
+            : $asset->custodies()->withoutGlobalScopes()->with(['employee:id,user_id', 'site.defaultCustodian:id,user_id'])->get();
+
+        foreach ($custodies as $custody) {
+            $candidates[] = $custody->employee?->user_id;
+            $candidates[] = $custody->site?->defaultCustodian?->user_id;
+        }
+
+        return $this->hasScopedUserAccess($user, $candidates);
     }
 }

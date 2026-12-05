@@ -10,8 +10,11 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Database\Factories\AssetProductFactory;
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetStatus;
+use Webkul\Asset\Enums\AssetTrackingMode;
+use Webkul\Asset\Settings\AssetSettings;
 use Webkul\Chatter\Traits\HasChatter;
 use Webkul\Chatter\Traits\HasLogActivity;
 use Webkul\Field\Traits\HasCustomFields;
@@ -33,6 +36,8 @@ class AssetProduct extends Model
         'company_id',
         'category_id',
         'type',
+        'tracking_mode',
+        'default_accounting_treatment',
         'name',
         'model',
         'cost',
@@ -42,14 +47,56 @@ class AssetProduct extends Model
     ];
 
     protected $casts = [
-        'type'      => AssetProductType::class,
-        'cost'      => 'decimal:4',
-        'is_active' => 'boolean',
+        'type'                         => AssetProductType::class,
+        'tracking_mode'                => AssetTrackingMode::class,
+        'default_accounting_treatment' => AssetAccountingTreatment::class,
+        'cost'                         => 'decimal:4',
+        'is_active'                    => 'boolean',
     ];
 
     public function isConsumable(): bool
     {
         return $this->type === AssetProductType::Consumable;
+    }
+
+    public function isQuantityTracked(): bool
+    {
+        return $this->isConsumable() || $this->tracking_mode === AssetTrackingMode::Quantity;
+    }
+
+    public function isQuantityTrackedAsset(): bool
+    {
+        return $this->type === AssetProductType::Asset
+            && $this->tracking_mode === AssetTrackingMode::Quantity;
+    }
+
+    public function isUnitTrackedAsset(): bool
+    {
+        return $this->type === AssetProductType::Asset
+            && ! $this->isQuantityTrackedAsset();
+    }
+
+    public function resolveAccountingTreatment(?float $cost = null, ?float $threshold = null): AssetAccountingTreatment
+    {
+        if ($this->isConsumable()) {
+            return AssetAccountingTreatment::Expensed;
+        }
+
+        if ($this->default_accounting_treatment !== null) {
+            return $this->default_accounting_treatment;
+        }
+
+        $threshold ??= app(AssetSettings::class)->capitalization_threshold;
+
+        if ($threshold !== null && $threshold > 0 && $cost !== null && $cost > 0) {
+            return $cost >= $threshold
+                ? AssetAccountingTreatment::Capitalized
+                : AssetAccountingTreatment::Expensed;
+        }
+
+        return $this->isQuantityTrackedAsset()
+            ? AssetAccountingTreatment::Expensed
+            : AssetAccountingTreatment::Capitalized;
     }
 
     public function getModelTitle(): string
@@ -79,6 +126,23 @@ class AssetProduct extends Model
                 $product->type = AssetProductType::Asset;
             }
 
+            if ($product->type === AssetProductType::Consumable) {
+                $product->tracking_mode = AssetTrackingMode::Quantity;
+
+                if (
+                    filled($product->default_accounting_treatment)
+                    && $product->default_accounting_treatment !== AssetAccountingTreatment::Expensed
+                ) {
+                    throw ValidationException::withMessages([
+                        'default_accounting_treatment' => __('assets::models/asset.consumable-cannot-be-capitalized'),
+                    ]);
+                }
+
+                $product->default_accounting_treatment = AssetAccountingTreatment::Expensed;
+            } elseif (blank($product->tracking_mode)) {
+                $product->tracking_mode = AssetTrackingMode::Unit;
+            }
+
             if (blank($product->company_id)) {
                 throw ValidationException::withMessages([
                     'company_id' => __('assets::services/asset-custody.company-required'),
@@ -93,37 +157,54 @@ class AssetProduct extends Model
         });
 
         static::updating(function (self $product): void {
-            if ($product->isDirty('type')) {
+            $hasAssets = false;
+
+            if ($product->isDirty('type') || $product->isDirty('tracking_mode') || $product->isDirty('company_id')) {
                 $hasAssets = Asset::withoutGlobalScopes()
                     ->withTrashed()
                     ->where('product_id', $product->id)
                     ->exists();
-
-                if ($hasAssets) {
-                    throw ValidationException::withMessages([
-                        'type' => __('assets::models/asset.product-type-immutable'),
-                    ]);
-                }
             }
 
-            if ($product->isDirty('company_id')) {
-                $isReferenced = Asset::withoutGlobalScopes()
-                    ->withTrashed()
-                    ->where('product_id', $product->id)
-                    ->exists();
+            if ($product->isDirty('type') && $hasAssets) {
+                throw ValidationException::withMessages([
+                    'type' => __('assets::models/asset.product-type-immutable'),
+                ]);
+            }
 
-                if ($isReferenced) {
+            if ($product->isDirty('tracking_mode') && $hasAssets) {
+                throw ValidationException::withMessages([
+                    'tracking_mode' => __('assets::models/asset.product-tracking-mode-immutable'),
+                ]);
+            }
+
+            if ($product->type === AssetProductType::Consumable) {
+                $product->tracking_mode = AssetTrackingMode::Quantity;
+
+                if (
+                    filled($product->default_accounting_treatment)
+                    && $product->default_accounting_treatment !== AssetAccountingTreatment::Expensed
+                ) {
                     throw ValidationException::withMessages([
-                        'company_id' => __('assets::models/asset.company.immutable'),
+                        'default_accounting_treatment' => __('assets::models/asset.consumable-cannot-be-capitalized'),
                     ]);
                 }
+
+                $product->default_accounting_treatment = AssetAccountingTreatment::Expensed;
+            }
+
+            if ($product->isDirty('company_id') && $hasAssets) {
+                throw ValidationException::withMessages([
+                    'company_id' => __('assets::models/asset.company.immutable'),
+                ]);
             }
 
             if ($product->isDirty('is_active') && ! $product->is_active) {
                 $hasOpenAssets = Asset::withoutGlobalScopes()
                     ->where('product_id', $product->id)
                     ->whereIn('status', [AssetStatus::Available, AssetStatus::Held])
-                    ->exists();
+                    ->exists()
+                    || AssetCustody::withoutGlobalScopes()->where('product_id', $product->id)->exists();
 
                 if ($hasOpenAssets) {
                     throw ValidationException::withMessages([
@@ -160,7 +241,8 @@ class AssetProduct extends Model
             $hasOpenAssets = Asset::withoutGlobalScopes()
                 ->where('product_id', $product->id)
                 ->whereIn('status', [AssetStatus::Available, AssetStatus::Held])
-                ->exists();
+                ->exists()
+                || AssetCustody::withoutGlobalScopes()->where('product_id', $product->id)->exists();
 
             if ($hasOpenAssets) {
                 throw ValidationException::withMessages([
@@ -183,6 +265,11 @@ class AssetProduct extends Model
     public function assets(): HasMany
     {
         return $this->hasMany(Asset::class, 'product_id');
+    }
+
+    public function custodies(): HasMany
+    {
+        return $this->hasMany(AssetCustody::class, 'product_id');
     }
 
     public function creator(): BelongsTo

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetProduct;
 use Webkul\Asset\Models\AssetSite;
 use Webkul\Asset\Models\AssetWarehouse;
@@ -52,15 +53,14 @@ class AssetFactory extends Factory
             'warehouse_id'        => null,
             'asset_tag'           => fake()->unique()->bothify('AST-#####'),
             'serial_no'           => fake()->unique()->bothify('SN-########'),
+            'secondary_serial_no' => null,
             'status'              => AssetStatus::Available,
             'condition'           => AssetCondition::New,
-            'current_employee_id' => null,
-            'current_site_id'     => null,
-            'issued_at'           => null,
-            'expected_return_at'  => null,
-            'custody_note'        => null,
+            'initial_quantity'    => 1,
+            'available_quantity'  => 1,
             'purchase_date'       => null,
             'warranty_until'      => null,
+            'unit_cost'           => null,
             'cost'                => null,
             'note'                => null,
             'creator_id'          => User::query()->value('id') ?? User::factory(),
@@ -69,14 +69,14 @@ class AssetFactory extends Factory
 
     public function forProduct(AssetProduct $product): static
     {
-        return $this->state(fn (array $attributes) => [
+        return $this->state(fn () => [
             'product_id' => $product->id,
         ]);
     }
 
     public function withoutSerial(): static
     {
-        return $this->state(fn (array $attributes) => [
+        return $this->state(fn () => [
             'serial_no' => null,
         ]);
     }
@@ -84,87 +84,83 @@ class AssetFactory extends Factory
     public function available(?AssetWarehouse $warehouse = null): static
     {
         return $this->state(fn (array $attributes) => [
-            'status'              => AssetStatus::Available,
-            'warehouse_id'        => $warehouse?->id ?? $attributes['warehouse_id'] ?? null,
-            'current_employee_id' => null,
-            'current_site_id'     => null,
-            'issued_at'           => null,
-            'expected_return_at'  => null,
-            'custody_note'        => null,
+            'status'             => AssetStatus::Available,
+            'warehouse_id'       => $warehouse?->id ?? $attributes['warehouse_id'] ?? null,
+            'available_quantity' => $attributes['initial_quantity'] ?? 1,
         ]);
     }
 
     public function heldByEmployee(?Employee $employee = null, ?AssetSite $site = null): static
     {
-        return $this->state(fn (array $attributes) => [
-            'status'              => AssetStatus::Held,
-            'warehouse_id'        => null,
-            'current_employee_id' => $employee?->id ?? fn () => Employee::factory()->create([
-                'company_id' => $attributes['company_id'] ?? null,
+        return $this->state(fn () => [
+            'status'             => AssetStatus::Held,
+            'warehouse_id'       => null,
+            'available_quantity' => 0,
+        ])->afterCreating(function (Asset $asset) use ($employee, $site): void {
+            $resolvedEmployee = $employee ?? Employee::factory()->create([
+                'company_id' => $asset->company_id,
                 'user_id'    => User::factory(),
                 'is_active'  => true,
-            ]),
-            'current_site_id'     => $site?->id,
-            'issued_at'           => now(),
-            'expected_return_at'  => null,
-            'custody_note'        => null,
-        ]);
+            ]);
+
+            AssetCustody::query()->create([
+                'company_id'  => $asset->company_id,
+                'asset_id'    => $asset->id,
+                'product_id'  => $asset->product_id,
+                'employee_id' => $resolvedEmployee->id,
+                'site_id'     => $site?->id,
+                'condition'   => $asset->condition,
+                'quantity'    => $asset->initial_quantity ?? 1,
+                'issued_at'   => now(),
+            ]);
+        });
     }
 
     public function heldBySite(?AssetSite $site = null, ?Employee $employee = null): static
     {
-        return $this->state(fn (array $attributes) => [
-            'status'              => AssetStatus::Held,
-            'warehouse_id'        => null,
-            'current_site_id'     => $site?->id ?? fn () => ($employee ? AssetSite::factory()->custodyZone() : AssetSite::factory()->assetLocation())->create([
-                'company_id' => $attributes['company_id'] ?? null,
-            ]),
-            'current_employee_id' => $employee?->id,
-            'issued_at'           => now(),
-            'expected_return_at'  => null,
-            'custody_note'        => null,
-        ]);
+        return $this->state(fn () => [
+            'status'             => AssetStatus::Held,
+            'warehouse_id'       => null,
+            'available_quantity' => 0,
+        ])->afterCreating(function (Asset $asset) use ($site, $employee): void {
+            $resolvedSite = $site ?? ($employee
+                ? AssetSite::factory()->custodyZone()->create(['company_id' => $asset->company_id])
+                : AssetSite::factory()->assetLocation()->create(['company_id' => $asset->company_id]));
+
+            AssetCustody::query()->create([
+                'company_id'  => $asset->company_id,
+                'asset_id'    => $asset->id,
+                'product_id'  => $asset->product_id,
+                'employee_id' => $employee?->id,
+                'site_id'     => $resolvedSite->id,
+                'condition'   => $asset->condition,
+                'quantity'    => $asset->initial_quantity ?? 1,
+                'issued_at'   => now(),
+            ]);
+        });
     }
 
     public function atSite(?AssetSite $site = null): static
     {
-        return $this->state(fn (array $attributes) => [
-            'status'              => AssetStatus::Held,
-            'warehouse_id'        => null,
-            'current_employee_id' => null,
-            'current_site_id'     => $site?->id ?? fn () => AssetSite::factory()->assetLocation()->create([
-                'company_id' => $attributes['company_id'] ?? null,
-            ]),
-            'issued_at'           => now(),
-            'expected_return_at'  => null,
-            'custody_note'        => null,
-        ]);
+        return $this->heldBySite($site, null);
     }
 
     public function scrapped(): static
     {
-        return $this->state(fn (array $attributes) => [
-            'status'              => AssetStatus::Scrapped,
-            'condition'           => AssetCondition::Damaged,
-            'warehouse_id'        => null,
-            'current_employee_id' => null,
-            'current_site_id'     => null,
-            'issued_at'           => null,
-            'expected_return_at'  => null,
-            'custody_note'        => null,
+        return $this->state(fn () => [
+            'status'             => AssetStatus::Scrapped,
+            'condition'          => AssetCondition::Damaged,
+            'warehouse_id'       => null,
+            'available_quantity' => 0,
         ]);
     }
 
     public function lost(): static
     {
-        return $this->state(fn (array $attributes) => [
-            'status'              => AssetStatus::Lost,
-            'warehouse_id'        => null,
-            'current_employee_id' => null,
-            'current_site_id'     => null,
-            'issued_at'           => null,
-            'expected_return_at'  => null,
-            'custody_note'        => null,
+        return $this->state(fn () => [
+            'status'             => AssetStatus::Lost,
+            'warehouse_id'       => null,
+            'available_quantity' => 0,
         ]);
     }
 }
