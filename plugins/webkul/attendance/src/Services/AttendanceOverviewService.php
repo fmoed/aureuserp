@@ -132,7 +132,7 @@ class AttendanceOverviewService
     private ?bool $countUnpaidLeaveAsAbsent = null;
 
     /**
-     * @var array<string, array{remaining_leave: int|float, leave_balances: list<array{name: string, allocated: int|float, remaining: int|float}>}>
+     * @var array<string, array{remaining_leave: int|float, leave_balances: array<int, array{name: string, allocated: int|float, used: int|float, remaining: int|float}>}>
      */
     private array $leaveBalancesCache = [];
 
@@ -716,7 +716,7 @@ class AttendanceOverviewService
                 'calendar'    => $calendar?->name,
                 'calendar_id' => $calendar?->id,
                 'cells'       => [],
-                'totals'      => $this->summarize($employee, $employeeEntries, $rangeEnd),
+                'totals'      => $this->summarize($employee, $employeeEntries, $rangeEnd, isFullYear: true),
             ]);
         }
 
@@ -937,11 +937,12 @@ class AttendanceOverviewService
                 $type = $typeAllocations->first()?->holidayStatus;
                 $allocated = (float) $typeAllocations->sum('number_of_days');
                 $used = (float) ($taken[(int) $empId][(int) $typeId] ?? 0.0);
-                $remaining = (bool) ($type?->allows_negative ?? false) ? ($allocated - $used) : max(0.0, $allocated - $used);
+                $remaining = $allocated - $used;
                 $totalRemaining += $remaining;
                 $balances[(int) $typeId] = [
                     'name'      => (string) ($type?->name ?? ''),
                     'allocated' => $round($allocated),
+                    'used'      => $round($used),
                     'remaining' => $round($remaining),
                 ];
             }
@@ -953,7 +954,7 @@ class AttendanceOverviewService
         }
     }
 
-    protected function summarize(Employee $employee, Collection $entries, ?Carbon $referenceDate = null): array
+    protected function summarize(Employee $employee, Collection $entries, ?Carbon $referenceDate = null, bool $isFullYear = false): array
     {
         $weight = fn (float $value): int|float => abs($value - round($value)) < 0.0001
             ? (int) round($value)
@@ -1008,6 +1009,7 @@ class AttendanceOverviewService
             ?? ['remaining_leave' => 0, 'leave_balances' => []];
 
         $leaveTakenByType = [];
+        $overridesByType = [];
 
         foreach ($entries as $entry) {
             $typeId = $entry['leave_type_id'] ?? null;
@@ -1016,17 +1018,52 @@ class AttendanceOverviewService
             if ($typeId !== null && $leaveWeight > 0) {
                 $leaveTakenByType[$typeId] = ($leaveTakenByType[$typeId] ?? 0.0) + $leaveWeight;
             }
+
+            $override = $entry['leave_override'] ?? null;
+
+            if ($typeId !== null && $override !== null && isset($entry['date'])) {
+                $overridesByType[$typeId][$override][] = (string) $entry['date'];
+            }
         }
 
         $leaveByType = [];
 
         foreach (array_unique([...array_keys($leaveTakenByType), ...array_keys($leaveBalance['leave_balances'])]) as $typeId) {
             $balance = $leaveBalance['leave_balances'][$typeId] ?? null;
+            $taken = $weight((float) ($leaveTakenByType[$typeId] ?? 0.0));
+            $overrides = $overridesByType[$typeId] ?? [];
+            $conflicts = [];
+
+            if (! empty($overrides['worked'])) {
+                $conflicts['worked'] = $overrides['worked'];
+            }
+
+            if ($isFullYear && $balance !== null && abs($taken - (float) $balance['used']) >= 0.0001) {
+                foreach (['holiday', 'weekend', 'future'] as $reason) {
+                    if (! empty($overrides[$reason])) {
+                        $conflicts[$reason] = $overrides[$reason];
+                    }
+                }
+
+                $explained = count($conflicts['worked'] ?? [])
+                    + count($conflicts['holiday'] ?? [])
+                    + count($conflicts['weekend'] ?? [])
+                    + count($conflicts['future'] ?? []);
+
+                if ($explained === 0 || abs(abs((float) $balance['used'] - $taken) - $explained) >= 0.0001) {
+                    $conflicts['recorded_diff'] = [
+                        'recorded' => $balance['used'],
+                        'grid'     => $taken,
+                    ];
+                }
+            }
 
             $leaveByType[$typeId] = [
-                'taken'     => $weight((float) ($leaveTakenByType[$typeId] ?? 0.0)),
+                'taken'     => $taken,
+                'used'      => $balance !== null ? $balance['used'] : null,
                 'allocated' => $balance !== null ? $balance['allocated'] : null,
                 'remaining' => $balance !== null ? $balance['remaining'] : null,
+                'conflicts' => $conflicts,
             ];
         }
 
@@ -1489,13 +1526,27 @@ class AttendanceOverviewService
             }
         }
 
+        $leaveOverride = null;
+
+        if ($leave !== null && $leaveApproved && (float) ($day['leave_weight'] ?? 0) <= 0) {
+            $leaveOverride = match (true) {
+                in_array($day['status'], [self::STATUS_PRESENT, self::STATUS_MISSING_CHECKOUT, self::STATUS_HOLIDAY_PRESENT, self::STATUS_WEEKEND_PRESENT], true)
+                    || ((float) ($day['present_weight'] ?? 0) > 0 && ! $halfDay) => 'worked',
+                $day['status'] === self::STATUS_HOLIDAY                          => 'holiday',
+                $day['status'] === self::STATUS_WEEKLY_OFF                       => 'weekend',
+                $day['status'] === self::STATUS_FUTURE                           => 'future',
+                default                                                          => null,
+            };
+        }
+
         return array_merge($day, [
-            'name'          => $employee->name,
-            'leave_type_id' => $leave?->holiday_status_id ? (int) $leave->holiday_status_id : null,
-            'leave_label'   => $leaveLabel,
-            'half_day'      => $halfDay,
-            'leave_unpaid'  => (bool) $leave?->holidayStatus?->unpaid,
-            'leave_minutes' => $leaveMinutes,
+            'name'           => $employee->name,
+            'leave_type_id'  => $leave?->holiday_status_id ? (int) $leave->holiday_status_id : null,
+            'leave_label'    => $leaveLabel,
+            'half_day'       => $halfDay,
+            'leave_unpaid'   => (bool) $leave?->holidayStatus?->unpaid,
+            'leave_minutes'  => $leaveMinutes,
+            'leave_override' => $leaveOverride,
         ]);
     }
 

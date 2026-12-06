@@ -63,6 +63,14 @@ return [
             'estimated'             => 'Estimated',
         ],
 
+        'leave-conflicts' => [
+            'worked'        => 'Worked on leave day: :dates',
+            'holiday'       => 'Public holiday during leave: :dates',
+            'weekend'       => 'Weekend during leave: :dates',
+            'future'        => 'Upcoming approved leave: :dates',
+            'recorded-diff' => 'Recorded leave days (:recorded) differ from attendance days (:grid)',
+        ],
+
         'empty' => 'No workdays in this range. Employees without a work schedule are hidden.',
 
         'view' => [

@@ -136,6 +136,12 @@ class AttendanceOverview extends Page implements HasForms, HasTable
     #[Url]
     public string $registerView = self::REGISTER_DAYS;
 
+    #[Url(as: 'mode')]
+    public ?string $urlMode = null;
+
+    #[Url(as: 'year')]
+    public ?int $urlYear = null;
+
     /**
      * Within-request memo for derived data. These props stay out of the
      * Livewire snapshot on purpose: rows for a full month would bloat
@@ -208,6 +214,17 @@ class AttendanceOverview extends Page implements HasForms, HasTable
         }
 
         $defaults = $this->defaultFilterValues();
+
+        if ($this->urlMode === 'year') {
+            $todayYear = Carbon::today()->year;
+            $defaults['view_mode'] = 'year';
+            $defaults['year'] = $this->urlYear !== null
+                ? max($todayYear - 2, min($this->urlYear, $todayYear))
+                : $todayYear;
+        } else {
+            $this->urlMode = null;
+            $this->urlYear = null;
+        }
 
         $this->filterData = $defaults;
         $this->tableFilters = ['overview' => $defaults];
@@ -445,15 +462,21 @@ class AttendanceOverview extends Page implements HasForms, HasTable
         if ($viewMode === 'range') {
             $displayFrom = Carbon::parse($data['date_from']);
             $displayTo = Carbon::parse($data['date_to']);
+            $this->urlMode = null;
+            $this->urlYear = null;
         } elseif ($viewMode === 'year') {
             $year = min((int) ($data['year'] ?? $today->year), $today->year);
             $displayFrom = Carbon::create($year, 1, 1);
             $displayTo = Carbon::create($year, 12, 31);
+            $this->urlMode = 'year';
+            $this->urlYear = $year;
         } else {
             $year = (int) ($data['year'] ?? $today->year);
             $month = (int) ($data['month'] ?? $today->month);
             $displayFrom = Carbon::create($year, $month, 1);
             $displayTo = $displayFrom->copy()->endOfMonth();
+            $this->urlMode = null;
+            $this->urlYear = null;
         }
 
         $this->displayFrom = $displayFrom->toDateString();
@@ -485,6 +508,17 @@ class AttendanceOverview extends Page implements HasForms, HasTable
     public function resetFilters(): void
     {
         $defaults = $this->defaultFilterValues();
+
+        if ($this->urlMode === 'year') {
+            $todayYear = Carbon::today()->year;
+            $defaults['view_mode'] = 'year';
+            $defaults['year'] = $this->urlYear !== null
+                ? max($todayYear - 2, min($this->urlYear, $todayYear))
+                : $todayYear;
+        } else {
+            $this->urlMode = null;
+            $this->urlYear = null;
+        }
 
         $this->filterData = $defaults;
         $this->tableFilters = ['overview' => $defaults];
