@@ -68,7 +68,7 @@ class LeaveFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'state'             => State::VALIDATE_ONE,
-            'first_approver_id' => User::query()->value('id') ?? User::factory(),
+            'first_approver_id' => Employee::query()->value('id') ?? Employee::factory(),
         ]);
     }
 

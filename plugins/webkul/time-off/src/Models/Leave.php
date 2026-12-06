@@ -2,10 +2,12 @@
 
 namespace Webkul\TimeOff\Models;
 
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Webkul\Chatter\Traits\HasChatter;
 use Webkul\Chatter\Traits\HasLogActivity;
 use Webkul\Employee\Models\Department;
@@ -15,8 +17,12 @@ use Webkul\Security\Models\User;
 use Webkul\Support\Models\Calendar;
 use Webkul\Support\Models\Company;
 use Webkul\Support\Traits\BelongsToCompany;
+use Webkul\TimeOff\Enums\LeaveValidationType;
 use Webkul\TimeOff\Enums\RequestDateFromPeriod;
 use Webkul\TimeOff\Enums\State;
+use Webkul\TimeOff\Notifications\LeaveDecisionNotification;
+use Webkul\TimeOff\Notifications\LeaveRequestSubmittedNotification;
+use Webkul\TimeOff\Settings\TimeOffSettings;
 
 class Leave extends Model
 {
@@ -161,12 +167,140 @@ class Leave extends Model
     {
         parent::boot();
 
-        static::creating(function ($leave) {
-            $authUser = Auth::user();
-
-            $leave->creator_id = $authUser->id;
-
+        static::creating(function (self $leave): void {
+            $leave->creator_id ??= Auth::id();
             $leave->company_id ??= current_company_id();
+
+            if ($leave->holidayStatus?->leave_validation_type === LeaveValidationType::NO_VALIDATION) {
+                $leave->state = State::VALIDATE_TWO;
+            }
+        });
+
+        static::created(function (self $leave): void {
+            if ($leave->state === State::CONFIRM && TimeOffSettings::notifyApproverOnRequest()) {
+                DB::afterCommit(fn () => $leave->notifyApprover());
+            }
+
+            if ($leave->state === State::VALIDATE_TWO && TimeOffSettings::notifyEmployeeOnDecision()) {
+                $leave->notifyDecisionOrNextApprover();
+            }
+        });
+    }
+
+    public function leaveApproverUserId(): ?int
+    {
+        return $this->employee?->leave_manager_id ?? $this->employee?->parent?->user_id;
+    }
+
+    public function canApprove(User $user): bool
+    {
+        $type = $this->holidayStatus?->leave_validation_type ?? LeaveValidationType::HR;
+
+        return match ($type) {
+            LeaveValidationType::MANAGER => $this->state === State::CONFIRM && $this->leaveApproverUserId() === $user->getKey(),
+            LeaveValidationType::HR      => $this->state === State::CONFIRM && $this->isLeaveOfficer($user),
+            LeaveValidationType::BOTH    => ($this->state === State::CONFIRM && $this->leaveApproverUserId() === $user->getKey())
+                || ($this->state === State::VALIDATE_ONE && $this->isLeaveOfficer($user)),
+            default => false,
+        };
+    }
+
+    public function approve(User $user): self
+    {
+        return DB::transaction(function () use ($user): self {
+            $leave = static::query()->with(['employee.parent', 'holidayStatus.notifiedTimeOffOfficers'])->lockForUpdate()->findOrFail($this->getKey());
+
+            if (! $leave->canApprove($user)) {
+                throw new AuthorizationException;
+            }
+
+            $type = $leave->holidayStatus?->leave_validation_type ?? LeaveValidationType::HR;
+            $approverId = $leave->approverEmployeeId($user);
+            $attributes = match ($type) {
+                LeaveValidationType::BOTH => $leave->state === State::CONFIRM
+                    ? ['state' => State::VALIDATE_ONE, 'first_approver_id' => $approverId]
+                    : ['state' => State::VALIDATE_TWO, 'second_approver_id' => $approverId],
+                LeaveValidationType::MANAGER => ['state' => State::VALIDATE_TWO, 'first_approver_id' => $approverId],
+                LeaveValidationType::HR      => ['state' => State::VALIDATE_TWO, 'second_approver_id' => $approverId],
+                default                      => ['state' => State::VALIDATE_TWO],
+            };
+
+            $leave->update($attributes);
+            $leave->notifyDecisionOrNextApprover();
+
+            return $leave;
+        });
+    }
+
+    public function refuse(User $user): self
+    {
+        return DB::transaction(function () use ($user): self {
+            $leave = static::query()->with(['employee.parent', 'holidayStatus.notifiedTimeOffOfficers'])->lockForUpdate()->findOrFail($this->getKey());
+
+            if (! $leave->canApprove($user)) {
+                throw new AuthorizationException;
+            }
+
+            $leave->update(['state' => State::REFUSE]);
+            $leave->notifyDecisionOrNextApprover();
+
+            return $leave;
+        });
+    }
+
+    private function approverEmployeeId(User $user): ?int
+    {
+        return $user->employee()->value('id');
+    }
+
+    private function isLeaveOfficer(User $user): bool
+    {
+        if (
+            $user->can('update_time_off_time::off')
+            || $user->can('update_time_off_leave')
+            || $user->hasRole(array_filter([
+                config('filament-shield.super_admin.name'),
+                'super_admin',
+            ]))
+        ) {
+            return true;
+        }
+
+        $leaveType = $this->holidayStatus;
+
+        if (! $leaveType) {
+            return false;
+        }
+
+        if ($leaveType->relationLoaded('notifiedTimeOffOfficers')) {
+            return $leaveType->notifiedTimeOffOfficers->contains($user);
+        }
+
+        return $leaveType->notifiedTimeOffOfficers()->whereKey($user->getKey())->exists();
+    }
+
+    private function notifyApprover(): void
+    {
+        $this->loadMissing(['employee.parent', 'holidayStatus.notifiedTimeOffOfficers']);
+        $recipients = $this->holidayStatus?->leave_validation_type === LeaveValidationType::HR
+            ? $this->holidayStatus->notifiedTimeOffOfficers
+            : collect([$this->leaveApproverUserId()])->filter()->map(fn (int $id) => User::find($id));
+
+        $recipients->filter()->each(fn (User $user) => $user->notify(new LeaveRequestSubmittedNotification($this)));
+    }
+
+    private function notifyDecisionOrNextApprover(): void
+    {
+        DB::afterCommit(function (): void {
+            $this->refresh()->loadMissing(['employee', 'holidayStatus.notifiedTimeOffOfficers']);
+
+            if ($this->state === State::VALIDATE_ONE && TimeOffSettings::notifyApproverOnRequest()) {
+                $this->holidayStatus->notifiedTimeOffOfficers->each(fn (User $user) => $user->notify(new LeaveRequestSubmittedNotification($this)));
+            }
+
+            if (in_array($this->state, [State::VALIDATE_TWO, State::REFUSE], true) && TimeOffSettings::notifyEmployeeOnDecision()) {
+                $this->employee?->user?->notify(new LeaveDecisionNotification($this));
+            }
         });
     }
 }

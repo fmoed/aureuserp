@@ -24,6 +24,7 @@ use Webkul\TimeOff\Enums\State;
 use Webkul\TimeOff\Models\Leave;
 use Webkul\TimeOff\Models\LeaveAllocation;
 use Webkul\TimeOff\Models\LeaveType;
+use Webkul\TimeOff\Services\LeaveDurationCalculator;
 
 trait TimeOffHelper
 {
@@ -81,15 +82,15 @@ trait TimeOffHelper
                         ->relationship(
                             'holidayStatus',
                             'name',
-                            modifyQueryUsing: function (Get $get, Builder $query) {
-                                $employeeCompanyId = $get('employee_id')
-                                    ? Employee::withoutGlobalScope(CompanyScope::class)->find($get('employee_id'))?->company_id
-                                    : null;
-
-                                return $query->where(owned_by_company($employeeCompanyId));
-                            },
+                            modifyQueryUsing: fn (Get $get, Builder $query) => $this->leaveTypeOptionsQuery(
+                                $query,
+                                $get('employee_id'),
+                                $get('holiday_status_id'),
+                            ),
                         )
                         ->required()
+                        ->live()
+                        ->afterStateUpdated(fn (Set $set, Get $get) => $this->updateDurationCalculation($set, $get))
                         ->columnSpanFull()
                         ->placeholder(__('time-off::filament/widgets/calendar-widget.form.fields.time-off-type-placeholder'))
                         ->helperText(__('time-off::filament/widgets/calendar-widget.form.fields.time-off-type-helper')),
@@ -136,7 +137,7 @@ trait TimeOffHelper
                                 ->helperText(__('time-off::filament/widgets/calendar-widget.form.fields.half-day-helper'))
                                 ->afterStateUpdated(function ($state, Set $set, Get $get) {
                                     if ($state) {
-                                        $set('duration_info', '0.5 day');
+                                        $set('duration_display', '0.5 day');
                                     } else {
                                         $this->updateDurationCalculation($set, $get);
                                     }
@@ -160,27 +161,16 @@ trait TimeOffHelper
                                 return '0.5 day';
                             }
 
-                            $startDate = $get('request_date_from');
-                            $endDate = $get('request_date_to');
-
-                            if (! $startDate) {
-                                return __('time-off::filament/widgets/calendar-widget.form.fields.please-select-dates');
+                            if ($startDate = $get('request_date_from')) {
+                                return $this->getDurationInfo([
+                                    'employee_id'       => $get('employee_id'),
+                                    'holiday_status_id' => $get('holiday_status_id'),
+                                    'request_date_from' => $startDate,
+                                    'request_date_to'   => $get('request_date_to'),
+                                ])['duration_display'];
                             }
 
-                            $start = Carbon::parse($startDate);
-                            $end = $endDate ? Carbon::parse($endDate) : $start;
-
-                            $businessDays = $this->calculateBusinessDays($start, $end);
-                            $totalDays = $this->calculateTotalDays($start, $end);
-                            $weekendDays = $totalDays - $businessDays;
-
-                            $duration = $businessDays.' working day'.($businessDays !== 1 ? 's' : '');
-
-                            if ($weekendDays > 0) {
-                                $duration .= ' (+ '.$weekendDays.' weekend day'.($weekendDays !== 1 ? 's' : '').')';
-                            }
-
-                            return $duration;
+                            return $get('duration_display') ?: __('time-off::filament/widgets/calendar-widget.form.fields.please-select-dates');
                         })
                         ->extraAttributes(['class' => 'font-medium text-primary-600 bg-primary-50 p-3 rounded-lg border border-primary-200']),
 
@@ -211,7 +201,9 @@ trait TimeOffHelper
             ? Carbon::parse($data['request_date_to'])
             : $startDate;
 
-        $businessDays = $this->calculateBusinessDays($startDate, $endDate);
+        $employee = Employee::find($data['employee_id'] ?? null);
+        $leaveType = LeaveType::find($data['holiday_status_id'] ?? null);
+        $businessDays = $this->calculateBusinessDays($startDate, $endDate, $employee, $leaveType);
         $totalDays = $this->calculateTotalDays($startDate, $endDate);
         $weekendDays = $totalDays - $businessDays;
 
@@ -344,21 +336,25 @@ trait TimeOffHelper
         }
     }
 
-    private function calculateBusinessDays(Carbon $start, Carbon $end): int
+    protected function leaveTypeOptionsQuery(Builder $query, ?int $employeeId, ?int $selectedLeaveTypeId): Builder
     {
-        $days = 0;
+        $employeeCompanyId = $employeeId
+            ? Employee::withoutGlobalScope(CompanyScope::class)->find($employeeId)?->company_id
+            : null;
 
-        $current = $start->copy();
+        return $query
+            ->where(owned_by_company($employeeCompanyId))
+            ->where(function (Builder $query) use ($selectedLeaveTypeId): void {
+                $query->where('is_active', true)
+                    ->orWhereKey($selectedLeaveTypeId);
+            });
+    }
 
-        while ($current->lte($end)) {
-            if (! $current->isWeekend()) {
-                $days++;
-            }
+    private function calculateBusinessDays(Carbon $start, Carbon $end, ?Employee $employee = null, ?LeaveType $leaveType = null): int
+    {
+        $employee ??= Auth::user()?->employee;
 
-            $current->addDay();
-        }
-
-        return $days;
+        return app(LeaveDurationCalculator::class)->calculate($start, $end, $employee, $leaveType);
     }
 
     private function calculateTotalDays(Carbon $start, Carbon $end): int
@@ -396,25 +392,19 @@ trait TimeOffHelper
         $endDate = $get('request_date_to');
 
         if (! $startDate) {
-            $set('duration_info', 'Please select dates');
+            $set('duration_display', __('time-off::filament/widgets/calendar-widget.form.fields.please-select-dates'));
 
             return;
         }
 
-        $start = Carbon::parse($startDate);
-        $end = $endDate ? Carbon::parse($endDate) : $start;
+        $info = $this->getDurationInfo([
+            'employee_id'       => $get('employee_id'),
+            'holiday_status_id' => $get('holiday_status_id'),
+            'request_date_from' => $startDate,
+            'request_date_to'   => $endDate,
+        ]);
 
-        $businessDays = $this->calculateBusinessDays($start, $end);
-        $totalDays = $this->calculateTotalDays($start, $end);
-        $weekendDays = $totalDays - $businessDays;
-
-        $duration = $businessDays.' working day'.($businessDays !== 1 ? 's' : '');
-
-        if ($weekendDays > 0) {
-            $duration .= ' (+ '.$weekendDays.' weekend day'.($weekendDays !== 1 ? 's' : '').')';
-        }
-
-        $set('duration_info', $duration);
+        $set('duration_display', $info['duration_display']);
     }
 
     private function calculateBusinessDaysAndNumbers(array &$data): void

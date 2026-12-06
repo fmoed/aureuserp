@@ -13,6 +13,9 @@ use Filament\Notifications\Notification;
 use Filament\Tables;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
 use Webkul\Chatter\Filament\Actions\ActivityTableAction;
 use Webkul\TimeOff\Enums\State;
 
@@ -21,6 +24,7 @@ class TimeOffsTable
     public static function configure(Table $table, array $customColumns = []): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('holidayStatus.notifiedTimeOffOfficers'))
             ->columns(array_merge([
                 TextColumn::make('employee.name')
                     ->label(__('time-off::filament/clusters/management/resources/time-off.table.columns.employee-name'))
@@ -43,7 +47,6 @@ class TimeOffsTable
                     ->sortable()
                     ->searchable(),
                 TextColumn::make('duration_display')
-                    ->label(__('Duration'))
                     ->label(__('time-off::filament/clusters/management/resources/time-off.table.columns.duration'))
                     ->sortable()
                     ->searchable(),
@@ -77,12 +80,14 @@ class TimeOffsTable
                     Action::make('approve')
                         ->icon('heroicon-o-check-circle')
                         ->color('success')
-                        ->hidden(fn ($record) => $record->state === State::VALIDATE_TWO->value)
-                        ->action(function ($record) {
-                            if ($record->state === State::VALIDATE_ONE->value) {
-                                $record->update(['state' => State::VALIDATE_TWO->value]);
-                            } else {
-                                $record->update(['state' => State::VALIDATE_TWO->value]);
+                        ->visible(fn ($record): bool => Auth::user() && $record->canApprove(Auth::user()))
+                        ->action(function ($record): void {
+                            try {
+                                $record->approve(Auth::user());
+                            } catch (AuthorizationException) {
+                                Notification::make()->danger()->title(__('time-off::filament/clusters/management/resources/time-off.table.actions.unauthorized'))->send();
+
+                                return;
                             }
 
                             Notification::make()
@@ -91,19 +96,21 @@ class TimeOffsTable
                                 ->body(__('time-off::filament/clusters/management/resources/time-off.table.actions.approve.notification.body'))
                                 ->send();
                         })
-                        ->label(function ($record) {
-                            if ($record->state === State::VALIDATE_ONE->value) {
-                                return __('time-off::filament/clusters/management/resources/time-off.table.actions.approve.title.validate');
-                            } else {
-                                return __('time-off::filament/clusters/management/resources/time-off.table.actions.approve.title.approve');
-                            }
-                        }),
+                        ->label(fn ($record) => $record->state === State::VALIDATE_ONE
+                            ? __('time-off::filament/clusters/management/resources/time-off.table.actions.approve.title.validate')
+                            : __('time-off::filament/clusters/management/resources/time-off.table.actions.approve.title.approve')),
                     Action::make('refuse')
                         ->icon('heroicon-o-x-circle')
-                        ->hidden(fn ($record) => $record->state === State::REFUSE->value)
                         ->color('danger')
-                        ->action(function ($record) {
-                            $record->update(['state' => State::REFUSE->value]);
+                        ->visible(fn ($record): bool => Auth::user() && $record->canApprove(Auth::user()))
+                        ->action(function ($record): void {
+                            try {
+                                $record->refuse(Auth::user());
+                            } catch (AuthorizationException) {
+                                Notification::make()->danger()->title(__('time-off::filament/clusters/management/resources/time-off.table.actions.unauthorized'))->send();
+
+                                return;
+                            }
 
                             Notification::make()
                                 ->success()

@@ -58,7 +58,8 @@ return [
         ],
 
         'actions' => [
-            'approve' => [
+            'unauthorized' => 'غير مصرح',
+            'approve'      => [
                 'title' => [
                     'validate' => 'تحقق',
                     'approve'  => 'موافقة',
