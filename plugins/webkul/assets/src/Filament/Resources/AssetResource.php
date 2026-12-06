@@ -7,15 +7,18 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Webkul\Asset\Filament\Resources\AssetResource\Pages\CreateAsset;
 use Webkul\Asset\Filament\Resources\AssetResource\Pages\EditAsset;
 use Webkul\Asset\Filament\Resources\AssetResource\Pages\ListAssets;
 use Webkul\Asset\Filament\Resources\AssetResource\Pages\ViewAsset;
+use Webkul\Asset\Filament\Resources\AssetResource\RelationManagers\AssetCustodiesRelationManager;
 use Webkul\Asset\Filament\Resources\AssetResource\RelationManagers\AssignmentsRelationManager;
 use Webkul\Asset\Filament\Resources\AssetResource\Schemas\AssetForm;
 use Webkul\Asset\Filament\Resources\AssetResource\Schemas\AssetInfolist;
 use Webkul\Asset\Filament\Resources\AssetResource\Tables\AssetsTable;
 use Webkul\Asset\Models\Asset;
+use Webkul\Security\Enums\PermissionType;
 use Webkul\Support\Enums\NavigationGroup;
 
 class AssetResource extends Resource
@@ -52,14 +55,45 @@ class AssetResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with([
-            'product.category',
-            'parentAsset:id,asset_tag',
-            'warehouse.custodian',
-            'currentEmployee',
-            'currentSite.defaultCustodian',
-            'company',
-        ]);
+        $user = auth()->user();
+
+        return parent::getEloquentQuery()
+            ->with([
+                'product.category',
+                'warehouse',
+                'company',
+            ])
+            ->when(
+                $user && $user->resource_permission && $user->resource_permission !== PermissionType::GLOBAL,
+                fn (Builder $query): Builder => $query->with([
+                    'warehouse.custodian:id,user_id',
+                    'custodies.employee:id,user_id',
+                    'custodies.site.defaultCustodian:id,user_id',
+                ]),
+            )
+            ->withSum('custodies', 'quantity');
+    }
+
+    public static function getGloballySearchableAttributes(): array
+    {
+        return ['asset_tag', 'serial_no', 'secondary_serial_no', 'product.name'];
+    }
+
+    public static function getGlobalSearchResultDetails(Model $record): array
+    {
+        return [
+            __('assets::filament/resources/asset.table.columns.product')   => $record->product?->name ?? '—',
+            __('assets::filament/resources/asset.table.columns.status')    => $record->status?->getLabel() ?? '—',
+            __('assets::filament/resources/asset.table.columns.serial-no') => $record->serial_no ?? '—',
+            ...(filled($record->secondary_serial_no) ? [
+                __('assets::filament/resources/asset.form.sections.general.fields.secondary-serial-no') => $record->secondary_serial_no,
+            ] : []),
+        ];
+    }
+
+    public static function getGlobalSearchEloquentQuery(): Builder
+    {
+        return parent::getGlobalSearchEloquentQuery()->with('product');
     }
 
     public static function form(Schema $schema): Schema
@@ -80,6 +114,7 @@ class AssetResource extends Resource
     public static function getRelations(): array
     {
         return [
+            AssetCustodiesRelationManager::class,
             AssignmentsRelationManager::class,
         ];
     }

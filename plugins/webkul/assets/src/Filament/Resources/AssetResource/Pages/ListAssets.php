@@ -8,10 +8,8 @@ use Filament\Resources\Pages\ListRecords;
 use Illuminate\Database\Eloquent\Builder;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetStatus;
-use Webkul\Asset\Enums\AssetTrackingMode;
 use Webkul\Asset\Filament\Resources\AssetResource;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\BulkRegisterAssetsAction;
-use Webkul\Asset\Settings\AssetSettings;
 use Webkul\TableViews\Filament\Components\PresetView;
 use Webkul\TableViews\Filament\Concerns\HasTableViews;
 
@@ -39,7 +37,7 @@ class ListAssets extends ListRecords
 
     public function getPresetTableViews(): array
     {
-        return array_filter([
+        return [
             'all' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.all'))
                 ->icon('heroicon-s-bars-3')
                 ->favorite()
@@ -48,40 +46,19 @@ class ListAssets extends ListRecords
             'available' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.available'))
                 ->icon('heroicon-s-check-circle')
                 ->favorite()
-                ->modifyQueryUsing(fn (Builder $query) => $query
-                    ->where('status', AssetStatus::Available)
-                    ->where('quantity', '>', 0)),
+                ->modifyQueryUsing(fn (Builder $query) => $query->where('status', AssetStatus::Available)),
 
-            'quantity_assets' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.quantity-assets'))
-                ->icon('heroicon-s-squares-2x2')
+            'held' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.held'))
+                ->icon('heroicon-s-hand-raised')
                 ->favorite()
-                ->modifyQueryUsing(fn (Builder $query) => $query
-                    ->whereHas('product', fn (Builder $q) => $q
-                        ->where('type', AssetProductType::Asset)
-                        ->where('tracking_mode', AssetTrackingMode::Quantity))
-                    ->where('quantity', '>', 0)),
+                ->modifyQueryUsing(fn (Builder $query) => $query->where(fn (Builder $q) => $q
+                    ->where('status', AssetStatus::Held)
+                    ->orWhereHas('custodies'))),
 
             'consumables' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.consumables'))
                 ->icon('heroicon-s-archive-box')
                 ->favorite()
                 ->modifyQueryUsing(fn (Builder $query) => $query->whereHas('product', fn (Builder $q) => $q->where('type', AssetProductType::Consumable))),
-
-            'site_assets' => app(AssetSettings::class)->enable_site_assets
-                ? PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.site-assets'))
-                    ->icon('heroicon-s-building-office-2')
-                    ->favorite()
-                    ->modifyQueryUsing(fn (Builder $query) => $query->where('status', AssetStatus::Held)->whereNull('current_employee_id')->whereNotNull('current_site_id'))
-                : null,
-
-            'with_employees' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.with-employees'))
-                ->icon('heroicon-s-user')
-                ->favorite()
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('status', AssetStatus::Held)->whereNotNull('current_employee_id')),
-
-            'overdue_return' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.overdue-return'))
-                ->icon('heroicon-s-clock')
-                ->favorite()
-                ->modifyQueryUsing(fn (Builder $query) => $query->where('status', AssetStatus::Held)->whereNotNull('expected_return_at')->where('expected_return_at', '<', now()->startOfDay())),
 
             'scrapped_lost' => PresetView::make(__('assets::filament/resources/asset.pages.list.tabs.scrapped-lost'))
                 ->icon('heroicon-s-trash')
@@ -92,6 +69,6 @@ class ListAssets extends ListRecords
                 ->icon('heroicon-s-archive-box')
                 ->favorite()
                 ->modifyQueryUsing(fn (Builder $query) => $query->onlyTrashed()),
-        ]);
+        ];
     }
 }

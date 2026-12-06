@@ -8,15 +8,14 @@ use Filament\Actions\Exports\Models\Export;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Section;
 use Illuminate\Database\Eloquent\Builder;
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Filament\Exports\Concerns\FormatsAssetExportFileName;
 use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetCategory;
 use Webkul\Asset\Models\AssetProduct;
-use Webkul\Asset\Models\AssetSite;
 use Webkul\Asset\Models\AssetWarehouse;
-use Webkul\Employee\Models\Employee;
 
 class AssetExporter extends Exporter
 {
@@ -28,18 +27,13 @@ class AssetExporter extends Exporter
     {
         return $query
             ->when(auth()->check(), fn (Builder $q) => $q->whereIn('company_id', auth()->user()->allowedCompanies()->pluck('companies.id')->push(auth()->user()->default_company_id)->filter()->unique()->values()->all()))
-            ->whereNot(fn (Builder $q) => $q
-                ->whereNull('parent_asset_id')
-                ->where('status', AssetStatus::Available)
-                ->where('quantity', '<=', 0))
             ->with([
                 'product.category',
                 'warehouse',
-                'currentEmployee.department',
-                'currentSite.siteType',
                 'company',
                 'creator',
-            ]);
+            ])
+            ->withSum('custodies', 'quantity');
     }
 
     /**
@@ -55,7 +49,6 @@ class AssetExporter extends Exporter
                         ->relationship('product', 'name')
                         ->multiple()
                         ->searchable()
-                        ->preload()
                         ->dehydrated()
                         ->loadStateFromRelationshipsUsing(null)
                         ->saveRelationshipsUsing(null)
@@ -74,6 +67,13 @@ class AssetExporter extends Exporter
                         ->multiple()
                         ->preload()
                         ->default(fn (mixed $livewire): array => static::tableFilterValues($livewire, 'condition')),
+
+                    Select::make('accounting_treatments')
+                        ->label(__('assets::filament/resources/asset.form.sections.general.fields.accounting-treatment'))
+                        ->options(AssetAccountingTreatment::class)
+                        ->multiple()
+                        ->preload()
+                        ->default(fn (mixed $livewire): array => static::tableFilterValues($livewire, 'accounting_treatment')),
 
                     Select::make('category_ids')
                         ->label(__('assets::filament/exports/asset.options.categories'))
@@ -96,27 +96,6 @@ class AssetExporter extends Exporter
                         ->loadStateFromRelationshipsUsing(null)
                         ->saveRelationshipsUsing(null)
                         ->default(fn (mixed $livewire): array => static::tableFilterValues($livewire, 'warehouse_id')),
-
-                    Select::make('site_ids')
-                        ->label(__('assets::filament/exports/asset.options.sites'))
-                        ->relationship('currentSite', 'full_name')
-                        ->multiple()
-                        ->searchable()
-                        ->preload()
-                        ->dehydrated()
-                        ->loadStateFromRelationshipsUsing(null)
-                        ->saveRelationshipsUsing(null)
-                        ->default(fn (mixed $livewire): array => static::tableFilterValues($livewire, 'current_site_id')),
-
-                    Select::make('employee_ids')
-                        ->label(__('assets::filament/exports/asset.options.employees'))
-                        ->relationship('currentEmployee', 'name')
-                        ->multiple()
-                        ->searchable()
-                        ->dehydrated()
-                        ->loadStateFromRelationshipsUsing(null)
-                        ->saveRelationshipsUsing(null)
-                        ->default(fn (mixed $livewire): array => static::tableFilterValues($livewire, 'current_employee_id')),
                 ])
                 ->columns(2),
         ];
@@ -141,6 +120,10 @@ class AssetExporter extends Exporter
                 fn (Builder $q) => $q->whereIn('condition', $options['conditions']),
             )
             ->when(
+                ! empty($options['accounting_treatments']) && is_array($options['accounting_treatments']),
+                fn (Builder $q) => $q->whereIn('accounting_treatment', $options['accounting_treatments']),
+            )
+            ->when(
                 ! empty($options['category_ids']) && is_array($options['category_ids']),
                 fn (Builder $q) => $q->whereHas(
                     'product',
@@ -150,14 +133,6 @@ class AssetExporter extends Exporter
             ->when(
                 ! empty($options['warehouse_ids']) && is_array($options['warehouse_ids']),
                 fn (Builder $q) => $q->whereIn('warehouse_id', $options['warehouse_ids']),
-            )
-            ->when(
-                ! empty($options['site_ids']) && is_array($options['site_ids']),
-                fn (Builder $q) => AssetSite::applySubtreeFilter($q, $options['site_ids'], 'current_site_id'),
-            )
-            ->when(
-                ! empty($options['employee_ids']) && is_array($options['employee_ids']),
-                fn (Builder $q) => $q->whereIn('current_employee_id', $options['employee_ids']),
             );
     }
 
@@ -190,14 +165,6 @@ class AssetExporter extends Exporter
                 __('assets::filament/exports/asset.options.warehouses'),
                 static::optionRecordNames(AssetWarehouse::class, $options['warehouse_ids'] ?? null, 'name'),
             ),
-            static::nameOrCountSegments(
-                __('assets::filament/exports/asset.options.sites'),
-                static::optionRecordNames(AssetSite::class, $options['site_ids'] ?? null, 'full_name'),
-            ),
-            static::nameOrCountSegments(
-                __('assets::filament/exports/asset.options.employees'),
-                static::optionRecordNames(Employee::class, $options['employee_ids'] ?? null, 'name'),
-            ),
         );
     }
 
@@ -217,17 +184,27 @@ class AssetExporter extends Exporter
                 ->label(__('assets::filament/exports/asset.columns.product-type'))
                 ->formatStateUsing(fn ($state) => is_object($state) ? ($state->getLabel() ?? $state->value ?? '') : (string) $state),
 
+            ExportColumn::make('product.tracking_mode')
+                ->label(__('assets::filament/resources/product.table.columns.tracking-mode'))
+                ->formatStateUsing(fn ($state) => is_object($state) ? ($state->getLabel() ?? $state->value ?? '') : (string) $state),
+
             ExportColumn::make('initial_quantity')
                 ->label(__('assets::filament/exports/asset.columns.initial-quantity')),
 
-            ExportColumn::make('quantity')
+            ExportColumn::make('available_quantity')
                 ->label(__('assets::filament/exports/asset.columns.quantity')),
+
+            ExportColumn::make('held_quantity')
+                ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.held-quantity')),
 
             ExportColumn::make('product.category.full_name')
                 ->label(__('assets::filament/exports/asset.columns.category')),
 
             ExportColumn::make('serial_no')
                 ->label(__('assets::filament/exports/asset.columns.serial-no')),
+
+            ExportColumn::make('secondary_serial_no')
+                ->label(__('assets::filament/exports/asset.columns.secondary-serial-no')),
 
             ExportColumn::make('status')
                 ->label(__('assets::filament/exports/asset.columns.status'))
@@ -237,27 +214,16 @@ class AssetExporter extends Exporter
                 ->label(__('assets::filament/exports/asset.columns.condition'))
                 ->formatStateUsing(fn ($state) => is_object($state) ? ($state->getLabel() ?? $state->value ?? '') : (string) $state),
 
+            ExportColumn::make('accounting_treatment')
+                ->label(__('assets::filament/resources/asset.form.sections.general.fields.accounting-treatment'))
+                ->formatStateUsing(fn ($state) => is_object($state) ? ($state->getLabel() ?? $state->value ?? '') : (string) $state),
+
             ExportColumn::make('warehouse.name')
                 ->label(__('assets::filament/exports/asset.columns.warehouse')),
 
-            ExportColumn::make('currentEmployee.name')
-                ->label(__('assets::filament/exports/asset.columns.current-employee')),
-
-            ExportColumn::make('currentEmployee.department.name')
-                ->label(__('assets::filament/exports/asset.columns.department')),
-
-            ExportColumn::make('currentSite.full_name')
-                ->label(__('assets::filament/exports/asset.columns.current-site')),
-
-            ExportColumn::make('currentSite.siteType.name')
-                ->label(__('assets::filament/exports/asset.columns.site-type'))
+            ExportColumn::make('unit_cost')
+                ->label(__('assets::filament/resources/asset.infolist.sections.acquisition.entries.unit-cost'))
                 ->enabledByDefault(false),
-
-            ExportColumn::make('issued_at')
-                ->label(__('assets::filament/exports/asset.columns.issued-at')),
-
-            ExportColumn::make('expected_return_at')
-                ->label(__('assets::filament/exports/asset.columns.expected-return-at')),
 
             ExportColumn::make('cost')
                 ->label(__('assets::filament/exports/asset.columns.cost')),
@@ -268,10 +234,6 @@ class AssetExporter extends Exporter
 
             ExportColumn::make('warranty_until')
                 ->label(__('assets::filament/exports/asset.columns.warranty-until'))
-                ->enabledByDefault(false),
-
-            ExportColumn::make('custody_note')
-                ->label(__('assets::filament/exports/asset.columns.custody-note'))
                 ->enabledByDefault(false),
 
             ExportColumn::make('note')

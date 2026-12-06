@@ -29,17 +29,6 @@ enum AssetProductType: string implements HasColor, HasDescription, HasIcon, HasL
         };
     }
 
-    /**
-     * @return array<string, string>
-     */
-    public static function descriptions(): array
-    {
-        return [
-            self::Asset->value      => self::Asset->getDescription(),
-            self::Consumable->value => self::Consumable->getDescription(),
-        ];
-    }
-
     public function getColor(): string|array|null
     {
         return match ($this) {
@@ -54,5 +43,16 @@ enum AssetProductType: string implements HasColor, HasDescription, HasIcon, HasL
             self::Asset      => 'heroicon-m-cube',
             self::Consumable => 'heroicon-m-archive-box',
         };
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function descriptions(): array
+    {
+        return [
+            self::Asset->value      => self::Asset->getDescription(),
+            self::Consumable->value => self::Consumable->getDescription(),
+        ];
     }
 }

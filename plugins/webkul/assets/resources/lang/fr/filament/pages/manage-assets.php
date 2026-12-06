@@ -1,13 +1,11 @@
 <?php
 
 return [
-    'title' => 'Paramètres des actifs',
-
+    'title'      => 'Paramètres des actifs',
     'navigation' => [
         'title' => 'Actifs et étiquetage',
         'group' => 'Actifs',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -53,6 +51,10 @@ return [
             'require-attachments-on-termination'      => 'Exiger des pièces jointes pour la mise au rebut',
             'restrict-termination-to-managers'        => 'Restreindre la mise au rebut aux responsables',
             'termination-approval-cost-threshold'     => 'Seuil de coût d\'approbation de mise au rebut',
+            'capitalization-threshold'                => 'Seuil d\'immobilisation',
+            'custody-document-prefix'                 => 'Custody Document Prefix',
+            'custody-document-padding'                => 'Custody Document Number Padding',
+            'custody-receipt-terms'                   => 'Printed Custody Receipt Terms',
         ],
         'helpers' => [
             'tag-prefix'                              => 'Préfixe utilisé lors de la génération automatique d\'étiquettes (ex. AST-).',
@@ -79,9 +81,9 @@ return [
             'require-attachments-on-termination'      => 'Exiger des documents officiels pour la mise au rebut ou la perte.',
             'restrict-termination-to-managers'        => 'Exiger des permissions de responsable (Groupe ou Global) pour mettre au rebut ou déclarer perdu.',
             'termination-approval-cost-threshold'     => 'Les actifs dont le coût est inférieur à ce seuil peuvent être mis au rebut sans approbation. Laisser vide pour tous les montants.',
+            'capitalization-threshold'                => 'Coût minimum d\'acquisition pour classer automatiquement les actifs durables comme immobilisés. Laisser vide pour désactiver.',
         ],
     ],
-
     'warnings' => [
         'site-assets-held' => 'Impossible de désactiver les actifs de site tant que des actifs sont affectés à des sites fixes.',
     ],

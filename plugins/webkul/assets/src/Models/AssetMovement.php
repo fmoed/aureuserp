@@ -21,11 +21,15 @@ class AssetMovement extends Model
 {
     use BelongsToCompany, ChecksCompanyConsistency, HasFactory;
 
+    public static bool $allowCleanupDelete = false;
+
     protected $table = 'asset_movements';
 
     protected $fillable = [
         'company_id',
         'asset_id',
+        'custody_document_id',
+        'custody_document_line_id',
         'type',
         'quantity',
         'source_type',
@@ -63,7 +67,11 @@ class AssetMovement extends Model
             ]);
         });
 
-        static::deleting(function (): void {
+        static::deleting(function (self $movement): void {
+            if (static::$allowCleanupDelete) {
+                return;
+            }
+
             throw ValidationException::withMessages([
                 'movement' => __('assets::services/asset-custody.movement-immutable'),
             ]);
@@ -126,6 +134,16 @@ class AssetMovement extends Model
     public function asset(): BelongsTo
     {
         return $this->belongsTo(Asset::class)->withTrashed();
+    }
+
+    public function custodyDocument(): BelongsTo
+    {
+        return $this->belongsTo(CustodyDocument::class, 'custody_document_id');
+    }
+
+    public function custodyDocumentLine(): BelongsTo
+    {
+        return $this->belongsTo(CustodyDocumentLine::class, 'custody_document_line_id');
     }
 
     public function reference(): MorphTo

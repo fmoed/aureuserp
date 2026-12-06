@@ -23,9 +23,9 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
-use Webkul\Asset\Enums\AssetSiteUsage;
 use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Enums\AssetTrackingMode;
 use Webkul\Asset\Filament\Exports\AssetExporter;
@@ -37,18 +37,12 @@ use Webkul\Asset\Filament\Resources\AssetResource\Actions\TerminateAssetAction;
 use Webkul\Asset\Filament\Resources\AssetResource\Actions\TransferAssetAction;
 use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetCategory;
-use Webkul\Asset\Models\AssetSite;
 
 class AssetsTable
 {
     public static function configure(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->whereNot(fn (Builder $q) => $q
-                ->whereNull('parent_asset_id')
-                ->where('status', AssetStatus::Available)
-                ->where('quantity', '<=', 0)))
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -71,14 +65,13 @@ class AssetsTable
                     ->toggleable(),
 
                 TextColumn::make('product.tracking_mode')
-                    ->label(__('assets::filament/resources/asset.table.columns.tracking-mode'))
+                    ->label(__('assets::filament/resources/product.table.columns.tracking-mode'))
                     ->badge()
-                    ->toggleable(),
+                    ->toggleable(isToggledHiddenByDefault: true),
 
                 TextColumn::make('product.model')
                     ->label(__('assets::filament/resources/asset.table.columns.model'))
                     ->placeholder('—')
-                    ->searchable()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
 
@@ -86,7 +79,6 @@ class AssetsTable
                     ->label(__('assets::filament/resources/asset.table.columns.category'))
                     ->badge()
                     ->placeholder('—')
-                    ->searchable()
                     ->sortable()
                     ->toggleable(),
 
@@ -96,18 +88,28 @@ class AssetsTable
                     ->searchable()
                     ->sortable(),
 
-                TextColumn::make('quantity')
-                    ->label(__('assets::filament/resources/asset.table.columns.quantity'))
-                    ->formatStateUsing(function (mixed $state, Asset $record): string {
-                        $qty = Asset::formatQuantity($state);
+                TextColumn::make('secondary_serial_no')
+                    ->label(__('assets::filament/resources/asset.form.sections.general.fields.secondary-serial-no'))
+                    ->placeholder('—')
+                    ->searchable()
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
 
-                        if ($record->isQuantityTracked() && blank($record->parent_asset_id) && (float) $record->initial_quantity > 0) {
-                            return "{$qty} / ".Asset::formatQuantity($record->initial_quantity);
-                        }
+                TextColumn::make('initial_quantity')
+                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.initial-quantity'))
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
 
-                        return $qty;
-                    })
+                TextColumn::make('available_quantity')
+                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.available-quantity'))
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
                     ->sortable(),
+
+                TextColumn::make('held_quantity')
+                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.held-quantity'))
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
+                    ->toggleable(),
 
                 TextColumn::make('status')
                     ->label(__('assets::filament/resources/asset.table.columns.status'))
@@ -119,27 +121,21 @@ class AssetsTable
                     ->badge()
                     ->sortable(),
 
+                TextColumn::make('accounting_treatment')
+                    ->label(__('assets::filament/resources/asset.form.sections.general.fields.accounting-treatment'))
+                    ->badge()
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
+
                 TextColumn::make('warehouse.name')
                     ->label(__('assets::filament/resources/asset.table.columns.warehouse'))
                     ->placeholder('—')
                     ->sortable()
                     ->wrap(),
 
-                TextColumn::make('currentEmployee.name')
-                    ->label(__('assets::filament/resources/asset.table.columns.current-employee'))
-                    ->placeholder('—')
-                    ->sortable()
-                    ->wrap(),
-
-                TextColumn::make('currentSite.full_name')
-                    ->label(__('assets::filament/resources/asset.table.columns.current-site'))
-                    ->placeholder('—')
-                    ->sortable()
-                    ->wrap(),
-
                 TextColumn::make('cost')
                     ->label(__('assets::filament/resources/asset.table.columns.cost'))
-                    ->numeric(decimalPlaces: 2)
+                    ->money()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
 
@@ -177,10 +173,6 @@ class AssetsTable
                     ->label(__('assets::filament/resources/asset.table.groups.condition')),
                 Group::make('warehouse.name')
                     ->label(__('assets::filament/resources/asset.table.groups.warehouse')),
-                Group::make('currentEmployee.name')
-                    ->label(__('assets::filament/resources/asset.table.groups.current-employee')),
-                Group::make('currentSite.full_name')
-                    ->label(__('assets::filament/resources/asset.table.groups.current-site')),
             ])
             ->filters([
                 SelectFilter::make('product_type')
@@ -191,7 +183,7 @@ class AssetsTable
                         : $query),
 
                 SelectFilter::make('tracking_mode')
-                    ->label(__('assets::filament/resources/asset.table.filters.tracking-mode'))
+                    ->label(__('assets::filament/resources/product.table.columns.tracking-mode'))
                     ->options(AssetTrackingMode::class)
                     ->query(fn (Builder $query, array $data): Builder => filled($data['value'] ?? null)
                         ? $query->whereHas('product', fn (Builder $q) => $q->where('tracking_mode', $data['value']))
@@ -207,6 +199,11 @@ class AssetsTable
                     ->options(AssetCondition::class)
                     ->multiple(),
 
+                SelectFilter::make('accounting_treatment')
+                    ->label(__('assets::filament/resources/asset.form.sections.general.fields.accounting-treatment'))
+                    ->options(AssetAccountingTreatment::class)
+                    ->multiple(),
+
                 SelectFilter::make('category_id')
                     ->label(__('assets::filament/resources/asset.table.filters.category'))
                     ->relationship('product.category', 'full_name')
@@ -216,43 +213,9 @@ class AssetsTable
                         ? $query->whereHas('product', fn (Builder $q) => AssetCategory::applySubtreeFilter($q, $data['values'] ?? $data['value'], 'category_id'))
                         : $query),
 
-                SelectFilter::make('current_employee_id')
-                    ->label(__('assets::filament/resources/asset.table.filters.current-employee'))
-                    ->relationship('currentEmployee', 'name')
-                    ->searchable()
-                    ->multiple(),
-
-                SelectFilter::make('department_id')
-                    ->label(__('assets::filament/resources/asset.table.filters.department'))
-                    ->relationship('currentEmployee.department', 'name')
-                    ->searchable()
-                    ->multiple(),
-
                 SelectFilter::make('warehouse_id')
                     ->label(__('assets::filament/resources/asset.table.filters.warehouse'))
                     ->relationship('warehouse', 'name')
-                    ->searchable()
-                    ->multiple(),
-
-                SelectFilter::make('current_site_id')
-                    ->label(__('assets::filament/resources/asset.table.filters.current-site'))
-                    ->relationship('currentSite', 'full_name')
-                    ->searchable()
-                    ->multiple()
-                    ->query(fn (Builder $query, array $data): Builder => filled($data['values'] ?? $data['value'] ?? null)
-                        ? AssetSite::applySubtreeFilter($query, $data['values'] ?? $data['value'], 'current_site_id')
-                        : $query),
-
-                SelectFilter::make('site_usage_type')
-                    ->label(__('assets::filament/resources/asset.table.filters.site-usage-type'))
-                    ->options(AssetSiteUsage::class)
-                    ->query(fn (Builder $query, array $data): Builder => filled($data['value'] ?? null)
-                        ? $query->whereHas('currentSite', fn (Builder $q) => $q->where('usage_type', $data['value']))
-                        : $query),
-
-                SelectFilter::make('site_type_id')
-                    ->label(__('assets::filament/resources/asset.table.filters.site-type'))
-                    ->relationship('currentSite.siteType', 'name')
                     ->searchable()
                     ->multiple(),
 
@@ -343,7 +306,7 @@ class AssetsTable
                             }
                         }),
                     RestoreBulkAction::make(),
-                    AssetExporter::configureExportAction(ExportBulkAction::make()
+                    ExportBulkAction::make()
                         ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                         ->icon('heroicon-o-arrow-up-tray')
                         ->exporter(AssetExporter::class)
@@ -352,9 +315,9 @@ class AssetsTable
                         ->chunkSize(250)
                         ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetExporter::applyExportOptions($query, $options))
                         ->visible(fn (): bool => AssetResource::canViewAny())
-                        ->authorize(fn (): bool => AssetResource::canViewAny())),
+                        ->authorize(fn (): bool => AssetResource::canViewAny()),
                 ]),
-                AssetExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetExporter::class)
@@ -363,7 +326,7 @@ class AssetsTable
                     ->chunkSize(250)
                     ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetExporter::applyExportOptions($query, $options))
                     ->visible(fn (): bool => AssetResource::canViewAny())
-                    ->authorize(fn (): bool => AssetResource::canViewAny())),
+                    ->authorize(fn (): bool => AssetResource::canViewAny()),
             ]);
     }
 }

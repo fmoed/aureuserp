@@ -131,6 +131,12 @@
                                 {{ __('assets::filament/resources/asset.table.columns.serial-no') }}: {{ $label['serial_no'] }}
                             </div>
                         @endif
+
+                        @if (filled($label['secondary_serial_no'] ?? null))
+                            <div class="serial-no">
+                                {{ __('assets::filament/resources/asset.form.sections.general.fields.secondary-serial-no') }}: {{ $label['secondary_serial_no'] }}
+                            </div>
+                        @endif
                     </td>
                 @endforeach
 

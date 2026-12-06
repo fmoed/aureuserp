@@ -6,6 +6,7 @@ require_once __DIR__.'/../../../support/tests/Helpers/CompanyHelper.php';
 
 use Filament\Actions\ExportAction;
 use Filament\Actions\Exports\Models\Export;
+use Filament\Forms\Components\Field;
 use Filament\Schemas\Components\Fieldset;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Contracts\HasSchemas;
@@ -18,6 +19,7 @@ use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Filament\Exports\AssetCategoryExporter;
+use Webkul\Asset\Filament\Exports\AssetCustodyExporter;
 use Webkul\Asset\Filament\Exports\AssetExporter;
 use Webkul\Asset\Filament\Exports\AssetMovementExporter;
 use Webkul\Asset\Filament\Exports\AssetProductExporter;
@@ -97,7 +99,8 @@ it('exposes movement quantity and product type ledger columns and exporter field
     $assetColumns = collect(AssetExporter::getColumns())->keyBy(fn ($column): string => $column->getName());
     expect($assetColumns->has('product.type'))->toBeTrue()
         ->and($assetColumns->has('initial_quantity'))->toBeTrue()
-        ->and($assetColumns->has('quantity'))->toBeTrue();
+        ->and($assetColumns->has('available_quantity'))->toBeTrue()
+        ->and($assetColumns->has('held_quantity'))->toBeTrue();
 
     $productColumns = collect(AssetProductExporter::getColumns())->keyBy(fn ($column): string => $column->getName());
     expect($productColumns->has('type'))->toBeTrue();
@@ -127,12 +130,8 @@ it('calculates product distribution status counts and cost valuation', function 
         'cost' => 1000.00,
     ]);
 
-    Asset::factory()->company($company)->forProduct($product)->create([
-        'status'              => AssetStatus::Scrapped,
-        'warehouse_id'        => null,
-        'current_employee_id' => null,
-        'current_site_id'     => null,
-        'cost'                => 1000.00,
+    Asset::factory()->company($company)->forProduct($product)->scrapped()->create([
+        'cost' => 1000.00,
     ]);
 
     Livewire::test(ListProducts::class)
@@ -186,12 +185,8 @@ it('accurately counts and sums costs for site held assets', function () {
         'is_active'  => true,
     ]);
 
-    Asset::factory()->count(2)->company($company)->forProduct($product)->create([
-        'status'              => AssetStatus::Held,
-        'warehouse_id'        => null,
-        'current_employee_id' => $employee->id,
-        'current_site_id'     => $site->id,
-        'cost'                => 2000.00,
+    Asset::factory()->count(2)->company($company)->forProduct($product)->heldByEmployee($employee, $site)->create([
+        'cost' => 2000.00,
     ]);
 
     FilamentHelper::actingAs(['view_any_asset_asset::site']);
@@ -528,11 +523,13 @@ it('filters movement ledger by site using recursive subtree', function () {
         ->assertCanNotSeeTableRecords([$mov2]);
 });
 
-it('includes currentSite.full_name in AssetExporter columns', function () {
-    $columns = collect(AssetExporter::getColumns())->keyBy(fn ($col) => $col->getName());
+it('includes site.full_name in AssetCustodyExporter columns and excludes custody holder columns from AssetExporter', function () {
+    $custodyColumns = collect(AssetCustodyExporter::getColumns())->keyBy(fn ($col) => $col->getName());
+    $assetColumns = collect(AssetExporter::getColumns())->keyBy(fn ($col) => $col->getName());
 
-    expect($columns->has('currentSite.full_name'))->toBeTrue()
-        ->and($columns->has('currentSite.name'))->toBeFalse();
+    expect($custodyColumns->has('site.full_name'))->toBeTrue()
+        ->and($custodyColumns->has('employee.name'))->toBeTrue()
+        ->and($assetColumns->has('currentSite.name'))->toBeFalse();
 });
 
 it('applies multi-select export options on AssetExporter', function () {
@@ -540,31 +537,22 @@ it('applies multi-select export options on AssetExporter', function () {
     $cat = AssetCategory::factory()->company($company)->create();
     $prod = AssetProduct::factory()->company($company)->create(['category_id' => $cat->id]);
     $warehouse = AssetWarehouse::factory()->company($company)->active()->create();
-    $site = AssetSite::factory()->company($company)->assetLocation()->create();
-    $user = User::factory()->create();
-    $employee = Employee::factory()->create([
-        'company_id' => $company->id,
-        'user_id'    => $user->id,
-        'is_active'  => true,
+    $otherWarehouse = AssetWarehouse::factory()->company($company)->active()->create();
+
+    $matchingAsset = Asset::factory()->company($company)->forProduct($prod)->available($warehouse)->create([
+        'condition' => AssetCondition::Good,
     ]);
 
-    $matchingAsset = Asset::factory()->company($company)->forProduct($prod)->heldByEmployee($employee)->create([
-        'status'       => AssetStatus::Held,
-        'condition'    => AssetCondition::Good,
-        'warehouse_id' => null,
-    ]);
-
-    $otherAsset = Asset::factory()->company($company)->available()->create([
-        'status'    => AssetStatus::Available,
+    Asset::factory()->company($company)->available($otherWarehouse)->create([
         'condition' => AssetCondition::New,
     ]);
 
     $filtered = AssetExporter::applyExportOptions(Asset::query(), [
         'product_ids'   => [$prod->id],
-        'statuses'      => [AssetStatus::Held->value],
+        'statuses'      => [AssetStatus::Available->value],
         'conditions'    => [AssetCondition::Good->value],
         'category_ids'  => [$cat->id],
-        'employee_ids'  => [$employee->id],
+        'warehouse_ids' => [$warehouse->id],
     ]);
 
     expect($filtered->pluck('id')->all())->toBe([$matchingAsset->id]);
@@ -608,7 +596,7 @@ it('verifies calculations and column configurations of all new table exporters',
         ->and($siteColumns->has('assets_sum_cost'))->toBeTrue();
 
     $siteRow = AssetSiteExporter::modifyQuery(AssetSite::query()->whereKey($site->id))->first();
-    expect($siteRow->assets_count)->toBe(1)
+    expect((float) $siteRow->assets_count)->toBe(1.0)
         ->and((float) $siteRow->assets_sum_cost)->toBe(500.00);
 
     // Category Exporter
@@ -641,46 +629,18 @@ it('generates descriptive, sanitized filenames for exports', function () {
         ->and($fileName)->not->toContain('\\');
 });
 
-it('registers a single floating horizontal scrollbar without injecting nodes into the table DOM', function () {
+it('keeps render hooks clean without injecting inline style or script DOM workarounds into ListAssets', function () {
     FilamentHelper::actingAs(['view_any_asset_asset']);
 
     $viewManager = app(ViewManager::class);
 
     $styles = $viewManager->renderHook(PanelsRenderHook::STYLES_AFTER)->toHtml();
-
-    expect($styles)
-        ->toContain('.fi-ta-floating-hscroll')
-        ->toContain('.fi-ta-sticky-scroll .fi-ta-content-ctn')
-        ->toContain('.fi-ta-hscroll-track')
-        ->not->toContain('.fi-ta-top-hscroll')
-        ->not->toContain('.fi-ta-bottom-hscroll')
-        ->not->toContain('max-height: calc(100vh - 15rem)')
-        ->not->toContain('thead');
-
     $scripts = $viewManager->renderHook(PanelsRenderHook::SCRIPTS_AFTER)->toHtml();
 
-    expect($scripts)
-        ->toContain('fi-ta-floating-hscroll')
-        ->toContain('document.body.append')
-        ->toContain('fi-ta-sticky-scroll .fi-ta-content-ctn')
-        ->toContain('ResizeObserver')
-        ->toContain('MutationObserver')
-        ->toContain('livewire:navigated')
-        ->not->toContain('fi-ta-top-hscroll')
-        ->not->toContain('fi-ta-bottom-hscroll')
-        ->not->toContain('contentCtn.before')
-        ->not->toContain('contentCtn.after');
+    expect($styles)->not->toContain('.fi-ta-floating-hscroll')
+        ->and($scripts)->not->toContain('.fi-ta-floating-hscroll');
 
-    $html = Livewire::test(ListAssets::class)->assertOk()->html();
-
-    expect($html)
-        ->toContain('fi-ta-sticky-scroll')
-        ->not->toContain('fi-ta-top-hscroll')
-        ->not->toContain('fi-ta-bottom-hscroll');
-
-    $table = Livewire::test(ListAssets::class)->assertOk()->instance()->getTable();
-
-    expect($table->getExtraAttributes()['class'])->toContain('fi-ta-sticky-scroll');
+    Livewire::test(ListAssets::class)->assertOk();
 });
 
 it('keeps the assets table rendering across page size changes up to 100 records', function () {
@@ -732,32 +692,22 @@ it('pre-fills asset export modal options from active table filters', function ()
     $livewire = Livewire::test(ListAssets::class)
         ->filterTable('warehouse_id', [$warehouse->id])
         ->filterTable('product_id', [$product->id])
-        ->filterTable('status', AssetStatus::Held->value)
-        ->filterTable('current_employee_id', [$employee->id])
+        ->filterTable('status', [AssetStatus::Available->value])
         ->instance();
 
-    $selects = collect(AssetExporter::getOptionsFormComponents()[0]->getDefaultChildComponents())
-        ->keyBy(fn ($component): string => $component->getName());
+    $selects = collect(Schema::make($livewire)
+        ->components(AssetExporter::getOptionsFormComponents())
+        ->getFlatComponents())
+        ->filter(fn ($component): bool => $component instanceof Field)
+        ->keyBy(fn (Field $component): string => $component->getName());
 
     foreach ($selects as $select) {
         expect($select->isDehydrated())->toBeTrue();
     }
 
-    $resolveDefault = function (string $componentName) use ($selects, $livewire): array {
-        $select = $selects[$componentName];
-
-        $default = (new ReflectionProperty($select, 'defaultState'))->getValue($select);
-
-        expect($default)->toBeInstanceOf(Closure::class);
-
-        return $default($livewire);
-    };
-
-    expect($resolveDefault('warehouse_ids'))->toBe([$warehouse->id])
-        ->and($resolveDefault('product_ids'))->toBe([$product->id])
-        ->and($resolveDefault('statuses'))->toBe([AssetStatus::Held->value])
-        ->and($resolveDefault('employee_ids'))->toBe([$employee->id])
-        ->and($resolveDefault('site_ids'))->toBe([]);
+    expect($selects['warehouse_ids']->getDefaultState())->toBe([$warehouse->id])
+        ->and($selects['product_ids']->getDefaultState())->toBe([$product->id])
+        ->and($selects['statuses']->getDefaultState())->toBe([AssetStatus::Available->value]);
 
     $movementLivewire = Livewire::test(ListAssetMovements::class)
         ->filterTable('occurred_at', ['from' => '2026-01-01', 'until' => '2026-01-31'])
@@ -765,22 +715,17 @@ it('pre-fills asset export modal options from active table filters', function ()
         ->filterTable('employee_id', [$employee->id])
         ->instance();
 
-    $movementFields = collect(AssetMovementExporter::getOptionsFormComponents()[0]->getDefaultChildComponents())
-        ->keyBy(fn ($component): string => $component->getName());
+    $movementFields = collect(Schema::make($movementLivewire)
+        ->components(AssetMovementExporter::getOptionsFormComponents())
+        ->getFlatComponents())
+        ->filter(fn ($component): bool => $component instanceof Field)
+        ->keyBy(fn (Field $component): string => $component->getName());
 
-    $resolveMovementDefault = function (string $componentName) use ($movementFields, $movementLivewire): mixed {
-        $field = $movementFields[$componentName];
-
-        $default = (new ReflectionProperty($field, 'defaultState'))->getValue($field);
-
-        return $default($movementLivewire);
-    };
-
-    expect($resolveMovementDefault('date_from'))->toBe('2026-01-01')
-        ->and($resolveMovementDefault('date_until'))->toBe('2026-01-31')
-        ->and($resolveMovementDefault('types'))->toBe([MovementType::Issued->value])
-        ->and($resolveMovementDefault('employee_ids'))->toBe([$employee->id])
-        ->and($resolveMovementDefault('site_ids'))->toBe([]);
+    expect($movementFields['date_from']->getDefaultState())->toBe('2026-01-01')
+        ->and($movementFields['date_until']->getDefaultState())->toBe('2026-01-31')
+        ->and($movementFields['types']->getDefaultState())->toBe([MovementType::Issued->value])
+        ->and($movementFields['employee_ids']->getDefaultState())->toBe([$employee->id])
+        ->and($movementFields['site_ids']->getDefaultState())->toBe([]);
 });
 
 it('sums the cost of all product assets in the product exporter', function () {
@@ -798,13 +743,7 @@ it('sums the cost of all product assets in the product exporter', function () {
 
     Asset::factory()->company($company)->forProduct($product)->available($warehouse)->create(['cost' => 300.00]);
     Asset::factory()->company($company)->forProduct($product)->heldByEmployee($employee)->create(['cost' => 200.00]);
-    Asset::factory()->company($company)->forProduct($product)->create([
-        'status'              => AssetStatus::Scrapped,
-        'warehouse_id'        => null,
-        'current_employee_id' => null,
-        'current_site_id'     => null,
-        'cost'                => 100.00,
-    ]);
+    Asset::factory()->company($company)->forProduct($product)->scrapped()->create(['cost' => 100.00]);
 
     $row = AssetProductExporter::modifyQuery(AssetProduct::query()->whereKey($product->id))->first();
 
@@ -815,7 +754,7 @@ it('sums the cost of all product assets in the product exporter', function () {
         ->assertTableColumnStateSet('assets_sum_cost', 600.00, record: $product);
 });
 
-it('renders export filter options above the column selection fieldset in export modals', function () {
+it('uses Filament native export modal schemas for filter options and column selection', function () {
     FilamentHelper::actingAs(['view_any_asset_asset']);
 
     $componentClasses = function (ExportAction $action, HasSchemas $livewire): array {
@@ -826,25 +765,19 @@ it('renders export filter options above the column selection fieldset in export 
 
     $assetsLivewire = Livewire::test(ListAssets::class)->assertOk()->instance();
 
-    $assetsAction = AssetExporter::configureExportAction(
-        ExportAction::make('export')->exporter(AssetExporter::class)
-    );
+    $assetsAction = ExportAction::make('export')->exporter(AssetExporter::class);
 
     $assetsComponents = $componentClasses($assetsAction, $assetsLivewire);
 
-    expect($assetsComponents[0])
-        ->toBe(Section::class)
-        ->and(end($assetsComponents))->toBe(Fieldset::class);
+    expect($assetsComponents)
+        ->toContain(Section::class, Fieldset::class);
 
     $movementsLivewire = Livewire::test(ListAssetMovements::class)->assertOk()->instance();
 
-    $movementsAction = AssetMovementExporter::configureExportAction(
-        ExportAction::make('export')->exporter(AssetMovementExporter::class)
-    );
+    $movementsAction = ExportAction::make('export')->exporter(AssetMovementExporter::class);
 
     $movementsComponents = $componentClasses($movementsAction, $movementsLivewire);
 
-    expect($movementsComponents[0])
-        ->toBe(Section::class)
-        ->and(end($movementsComponents))->toBe(Fieldset::class);
+    expect($movementsComponents)
+        ->toContain(Section::class, Fieldset::class);
 });

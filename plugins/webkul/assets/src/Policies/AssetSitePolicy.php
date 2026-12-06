@@ -79,7 +79,7 @@ class AssetSitePolicy
 
     protected function hasSiteScopeAccess(User $user, AssetSite $site): bool
     {
-        return $this->hasScopedUserAccess($user, [
+        return $this->hasScopedUserAccess($user, fn (): array => [
             $site->creator_id,
             $site->defaultCustodian?->user_id,
         ]);

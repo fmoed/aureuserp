@@ -11,7 +11,7 @@ return [
     'table' => [
         'columns' => [
             'occurred-at'        => 'Data e Hora',
-            'asset-tag'          => 'Código do Ativo',
+            'asset-tag'          => 'Etiqueta do Ativo',
             'asset-name'         => 'Nome do Ativo',
             'type'               => 'Tipo de Movimentação',
             'quantity'           => 'Quantidade',

@@ -15,6 +15,7 @@ use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Filament\Exports\AssetMovementExporter;
 use Webkul\Asset\Filament\Resources\AssetMovementResource;
 use Webkul\Asset\Filament\Resources\AssetResource;
+use Webkul\Asset\Filament\Resources\CustodyDocumentResource;
 use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetMovement;
 
@@ -44,24 +45,9 @@ class AssignmentsRelationManager extends RelationManager
     public function table(Table $table): Table
     {
         $owner = $this->getOwnerRecord();
-        $isRootQuantityLot = $owner instanceof Asset && $owner->isQuantityTracked() && blank($owner->parent_asset_id);
 
         return $table
-            ->query(function () use ($owner, $isRootQuantityLot): ?Builder {
-                if (! $isRootQuantityLot) {
-                    return null;
-                }
-
-                $childIds = Asset::withoutGlobalScopes()
-                    ->withTrashed()
-                    ->where('parent_asset_id', $owner->id)
-                    ->pluck('id');
-
-                return AssetMovement::query()
-                    ->whereIn('asset_id', $childIds->push($owner->id)->unique()->values()->all());
-            })
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['asset:id,asset_tag', 'fromWarehouse', 'fromEmployee', 'fromSite', 'toWarehouse', 'toEmployee', 'toSite', 'performedBy']))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['custodyDocument', 'fromWarehouse', 'fromEmployee', 'fromSite', 'toWarehouse', 'toEmployee', 'toSite', 'performedBy']))
             ->defaultSort('occurred_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -71,12 +57,12 @@ class AssignmentsRelationManager extends RelationManager
                     ->dateTime()
                     ->sortable(),
 
-                TextColumn::make('asset.asset_tag')
-                    ->label(__('assets::filament/resources/asset-movement.table.columns.asset-tag'))
-                    ->visible($isRootQuantityLot)
-                    ->weight('bold')
-                    ->copyable()
-                    ->toggleable(),
+                TextColumn::make('custodyDocument.number')
+                    ->label(__('assets::filament/resources/custody-document.table.columns.number'))
+                    ->placeholder('—')
+                    ->url(fn (AssetMovement $record): ?string => $record->custody_document_id
+                        ? CustodyDocumentResource::getUrl('view', ['record' => $record->custody_document_id])
+                        : null),
 
                 TextColumn::make('type')
                     ->label(__('assets::filament/resources/asset.relation-manager.assignments.columns.type'))
@@ -84,7 +70,7 @@ class AssignmentsRelationManager extends RelationManager
 
                 TextColumn::make('quantity')
                     ->label(__('assets::filament/resources/asset-movement.table.columns.quantity'))
-                    ->formatStateUsing(fn (mixed $state): string => Asset::formatQuantity($state))
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
                     ->sortable(),
 
                 TextColumn::make('source_type')
@@ -133,10 +119,10 @@ class AssignmentsRelationManager extends RelationManager
             ->recordActions([
                 ViewAction::make()
                     ->modalHeading(__('assets::filament/resources/asset.relation-manager.assignments.view-modal.heading'))
-                    ->schema(AssetMovementResource::movementModalSchema(includeAsset: $isRootQuantityLot)),
+                    ->schema(AssetMovementResource::movementModalSchema(includeAsset: false)),
             ])
             ->toolbarActions([
-                AssetMovementExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset-movement.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetMovementExporter::class)
@@ -146,7 +132,7 @@ class AssignmentsRelationManager extends RelationManager
                     ->options(['context' => $owner instanceof Asset ? $owner->asset_tag : null])
                     ->visible(fn (): bool => AssetMovementResource::canViewAny())
                     ->authorize(fn (): bool => AssetMovementResource::canViewAny())
-                    ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetMovementExporter::applyExportOptions($query, $options))),
+                    ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetMovementExporter::applyExportOptions($query, $options)),
             ]);
     }
 }

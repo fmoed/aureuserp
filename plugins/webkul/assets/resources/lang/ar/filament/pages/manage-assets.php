@@ -1,13 +1,11 @@
 <?php
 
 return [
-    'title' => 'إعدادات الأصول',
-
+    'title'      => 'إعدادات الأصول',
     'navigation' => [
         'title' => 'إدارة الأصول والترميز',
         'group' => 'الأصول',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -53,6 +51,10 @@ return [
             'require-attachments-on-termination'      => 'إلزامية المرفقات عند الإتلاف أو الفقدان',
             'restrict-termination-to-managers'        => 'قصر شطب الأصل على المديرين',
             'termination-approval-cost-threshold'     => 'الحد المالي لاعتماد المدير عند الشطب',
+            'capitalization-threshold'                => 'حد الرسملة (الحد الأدنى للأصل الثابت)',
+            'custody-document-prefix'                 => 'بادئة رقم سند العهدة',
+            'custody-document-padding'                => 'عدد خانات رقم سند العهدة',
+            'custody-receipt-terms'                   => 'نص إقرار العهدة المطبوع',
         ],
         'helpers' => [
             'tag-prefix'                              => 'البادئة المستخدمة في توليد وسوم الأصول التلقائية (مثل AST-).',
@@ -79,9 +81,9 @@ return [
             'require-attachments-on-termination'      => 'إلزام إرفاق المحاضر والتقارير الرسمية عند شطب الأصل أو تسجيل فقدانه.',
             'restrict-termination-to-managers'        => 'اشتراط صلاحيات مدير (نطاق مجموعة أو عام) لشطب الأصل أو تسجيل فقدانه.',
             'termination-approval-cost-threshold'     => 'الأصول التي تكلفتها أقل من هذا الحد يمكن للمسؤول شطبها دون اعتماد مدير. اتركه فارغاً لكافة المبالغ.',
+            'capitalization-threshold'                => 'الحد الأدنى للتكلفة الذي تُصنف عنده الأصول تلقائياً كأصول ثابتة مُرسملة. اتركه فارغاً لتعطيل التصنيف التلقائي حسب التكلفة.',
         ],
     ],
-
     'warnings' => [
         'site-assets-held' => 'لا يمكن تعطيل أصول المواقع بينما توجد أصول نشطة مخصصة حالياً لمواقع ثابتة.',
     ],

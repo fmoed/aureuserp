@@ -9,6 +9,7 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Section;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Webkul\Asset\Enums\MovementType;
 use Webkul\Asset\Filament\Exports\Concerns\FormatsAssetExportFileName;
 use Webkul\Asset\Models\AssetMovement;
@@ -94,11 +95,11 @@ class AssetMovementExporter extends Exporter
         return $query
             ->when(
                 filled($options['date_from'] ?? null),
-                fn (Builder $q) => $q->whereDate('occurred_at', '>=', $options['date_from']),
+                fn (Builder $q) => $q->where('occurred_at', '>=', Carbon::parse($options['date_from'])->startOfDay()),
             )
             ->when(
                 filled($options['date_until'] ?? null),
-                fn (Builder $q) => $q->whereDate('occurred_at', '<=', $options['date_until']),
+                fn (Builder $q) => $q->where('occurred_at', '<=', Carbon::parse($options['date_until'])->endOfDay()),
             )
             ->when(
                 ! empty($options['types']) && is_array($options['types']),

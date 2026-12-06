@@ -6,8 +6,8 @@ use Filament\Actions\Exports\ExportColumn;
 use Filament\Actions\Exports\Exporter;
 use Filament\Actions\Exports\Models\Export;
 use Illuminate\Database\Eloquent\Builder;
-use Webkul\Asset\Enums\AssetStatus;
 use Webkul\Asset\Filament\Exports\Concerns\FormatsAssetExportFileName;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetSite;
 
 class AssetSiteExporter extends Exporter
@@ -21,8 +21,13 @@ class AssetSiteExporter extends Exporter
         return $query
             ->when(auth()->check(), fn (Builder $q) => $q->whereIn('company_id', auth()->user()->allowedCompanies()->pluck('companies.id')->push(auth()->user()->default_company_id)->filter()->unique()->values()->all()))
             ->with(['parent', 'siteType', 'defaultCustodian', 'company', 'creator'])
-            ->withCount(['assets as assets_count' => fn (Builder $q) => $q->where('status', AssetStatus::Held)])
-            ->withSum(['assets as assets_sum_cost' => fn (Builder $q) => $q->where('status', AssetStatus::Held)], 'cost');
+            ->withSum('custodies as assets_count', 'quantity')
+            ->addSelect([
+                'assets_sum_cost' => AssetCustody::withoutGlobalScopes()
+                    ->selectRaw('COALESCE(SUM(asset_custodies.quantity * COALESCE(assets.unit_cost, assets.cost, 0)), 0)')
+                    ->join('assets', 'assets.id', '=', 'asset_custodies.asset_id')
+                    ->whereColumn('asset_custodies.site_id', 'asset_sites.id'),
+            ]);
     }
 
     /**

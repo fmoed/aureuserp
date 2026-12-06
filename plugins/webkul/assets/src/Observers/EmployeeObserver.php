@@ -3,9 +3,9 @@
 namespace Webkul\Asset\Observers;
 
 use Illuminate\Validation\ValidationException;
-use Webkul\Asset\Enums\AssetStatus;
-use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetMovement;
+use Webkul\Asset\Models\CustodyDocument;
 use Webkul\Employee\Models\Employee;
 use Webkul\PluginManager\Package;
 
@@ -43,11 +43,14 @@ class EmployeeObserver
         }
 
         if (method_exists($employee, 'isForceDeleting') && $employee->isForceDeleting()) {
-            $hasMovementHistory = AssetMovement::withoutGlobalScopes()
+            $hasHistory = AssetMovement::withoutGlobalScopes()
                 ->where(fn ($q) => $q->where('from_employee_id', $employee->id)->orWhere('to_employee_id', $employee->id))
-                ->exists();
+                ->exists()
+                || CustodyDocument::withoutGlobalScopes()
+                    ->where(fn ($q) => $q->where('from_employee_id', $employee->id)->orWhere('to_employee_id', $employee->id))
+                    ->exists();
 
-            if ($hasMovementHistory) {
+            if ($hasHistory) {
                 throw ValidationException::withMessages([
                     'employee_id' => __('assets::observers/employee.has-movement-history', ['employee' => $employee->name]),
                 ]);
@@ -57,9 +60,8 @@ class EmployeeObserver
 
     protected function hasOpenCustody(Employee $employee): bool
     {
-        return Asset::withoutGlobalScopes()
-            ->where('status', AssetStatus::Held)
-            ->where('current_employee_id', $employee->id)
+        return AssetCustody::withoutGlobalScopes()
+            ->where('employee_id', $employee->id)
             ->exists();
     }
 }

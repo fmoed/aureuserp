@@ -14,6 +14,7 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetTrackingMode;
 use Webkul\Asset\Filament\Resources\AssetCategoryResource\Schemas\AssetCategoryForm;
@@ -37,7 +38,6 @@ class ProductForm
                                     ->required()
                                     ->maxLength(255)
                                     ->autofocus()
-                                    ->extraInputAttributes(['style' => 'font-size: 1.5rem;height: 3rem;'])
                                     ->columnSpanFull(),
 
                                 Radio::make('type')
@@ -57,6 +57,12 @@ class ProductForm
                                             $typeValue === AssetProductType::Consumable->value
                                                 ? AssetTrackingMode::Quantity->value
                                                 : AssetTrackingMode::Unit->value,
+                                        );
+                                        $set(
+                                            'default_accounting_treatment',
+                                            $typeValue === AssetProductType::Consumable->value
+                                                ? AssetAccountingTreatment::Expensed->value
+                                                : null,
                                         );
                                     })
                                     ->disabled(fn (?Model $record): bool => static::isReferenced($record))
@@ -78,6 +84,19 @@ class ProductForm
                                     })
                                     ->disabled(fn (?Model $record): bool => static::isReferenced($record))
                                     ->dehydrated(),
+
+                                Select::make('default_accounting_treatment')
+                                    ->label(__('assets::filament/resources/product.form.sections.general.fields.default-accounting-treatment'))
+                                    ->helperText(__('assets::filament/resources/product.form.sections.general.fields.default-accounting-treatment-help'))
+                                    ->options(AssetAccountingTreatment::class)
+                                    ->placeholder(__('assets::filament/resources/product.form.sections.general.fields.default-accounting-treatment-auto'))
+                                    ->nullable()
+                                    ->visible(function (Get $get): bool {
+                                        $type = $get('type');
+                                        $typeValue = $type instanceof AssetProductType ? $type->value : $type;
+
+                                        return blank($typeValue) || $typeValue === AssetProductType::Asset->value;
+                                    }),
 
                                 Select::make('category_id')
                                     ->label(__('assets::filament/resources/product.form.sections.general.fields.category'))
@@ -112,7 +131,8 @@ class ProductForm
                                     ->label(__('assets::filament/resources/product.form.sections.general.fields.cost'))
                                     ->numeric()
                                     ->minValue(0)
-                                    ->default(0),
+                                    ->default(0)
+                                    ->prefix(fn (): string => current_company()?->currency?->symbol ?? default_currency_code()),
 
                                 Toggle::make('is_active')
                                     ->label(__('assets::filament/resources/product.form.sections.general.fields.is-active'))

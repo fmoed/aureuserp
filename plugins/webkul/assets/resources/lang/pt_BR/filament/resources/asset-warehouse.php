@@ -100,7 +100,7 @@ return [
         'warehouse-assets' => [
             'title'   => 'Ativos armazenados',
             'columns' => [
-                'asset-tag'     => 'Código do Ativo',
+                'asset-tag'     => 'Etiqueta do ativo',
                 'asset-name'    => 'Nome do ativo',
                 'product'       => 'Produto',
                 'model'         => 'Modelo',

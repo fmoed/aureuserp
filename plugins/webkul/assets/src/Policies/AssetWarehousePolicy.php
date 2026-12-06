@@ -79,7 +79,7 @@ class AssetWarehousePolicy
 
     protected function hasWarehouseScopeAccess(User $user, AssetWarehouse $warehouse): bool
     {
-        return $this->hasScopedUserAccess($user, [
+        return $this->hasScopedUserAccess($user, fn (): array => [
             $warehouse->creator_id,
             $warehouse->custodian?->user_id,
         ]);

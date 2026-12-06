@@ -27,7 +27,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetStatus;
-use Webkul\Asset\Enums\AssetTrackingMode;
 use Webkul\Asset\Filament\Exports\AssetProductExporter;
 use Webkul\Asset\Filament\Resources\ProductResource;
 use Webkul\Asset\Models\AssetCategory;
@@ -38,7 +37,6 @@ class ProductsTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -57,8 +55,7 @@ class ProductsTable
                 TextColumn::make('tracking_mode')
                     ->label(__('assets::filament/resources/product.table.columns.tracking-mode'))
                     ->badge()
-                    ->sortable()
-                    ->toggleable(),
+                    ->sortable(),
 
                 TextColumn::make('category.full_name')
                     ->label(__('assets::filament/resources/product.table.columns.category'))
@@ -75,7 +72,7 @@ class ProductsTable
 
                 TextColumn::make('cost')
                     ->label(__('assets::filament/resources/product.table.columns.cost'))
-                    ->numeric(decimalPlaces: 2)
+                    ->money()
                     ->sortable(),
 
                 TextColumn::make('assets_count')
@@ -88,9 +85,7 @@ class ProductsTable
 
                 TextColumn::make('available_assets_count')
                     ->label(__('assets::filament/resources/product.table.columns.available-assets-count'))
-                    ->sum(['assets as available_assets_count' => fn (Builder $query) => $query
-                        ->where('status', AssetStatus::Available)
-                        ->where('quantity', '>', 0)], 'quantity')
+                    ->sum(['assets as available_assets_count' => fn (Builder $query) => $query->where('status', AssetStatus::Available)], 'available_quantity')
                     ->numeric(decimalPlaces: 0)
                     ->default(0)
                     ->sortable()
@@ -99,7 +94,7 @@ class ProductsTable
 
                 TextColumn::make('held_assets_count')
                     ->label(__('assets::filament/resources/product.table.columns.held-assets-count'))
-                    ->sum(['assets as held_assets_count' => fn (Builder $query) => $query->where('status', AssetStatus::Held)], 'quantity')
+                    ->sum('custodies as held_assets_count', 'quantity')
                     ->numeric(decimalPlaces: 0)
                     ->default(0)
                     ->sortable()
@@ -108,9 +103,7 @@ class ProductsTable
 
                 TextColumn::make('terminated_assets_count')
                     ->label(__('assets::filament/resources/product.table.columns.terminated-assets-count'))
-                    ->sum(['assets as terminated_assets_count' => fn (Builder $query) => $query->whereIn('status', [AssetStatus::Scrapped, AssetStatus::Lost])], 'quantity')
-                    ->numeric(decimalPlaces: 0)
-                    ->default(0)
+                    ->counts(['assets as terminated_assets_count' => fn (Builder $query) => $query->whereIn('status', [AssetStatus::Scrapped, AssetStatus::Lost])])
                     ->sortable()
                     ->badge()
                     ->color('danger')
@@ -119,7 +112,7 @@ class ProductsTable
                 TextColumn::make('assets_sum_cost')
                     ->label(__('assets::filament/resources/product.table.columns.total-cost'))
                     ->sum('assets', 'cost')
-                    ->numeric(decimalPlaces: 2)
+                    ->money()
                     ->placeholder('0.00')
                     ->sortable()
                     ->toggleable(),
@@ -161,14 +154,11 @@ class ProductsTable
                     ->label(__('assets::filament/resources/product.table.filters.type'))
                     ->options(AssetProductType::class),
 
-                SelectFilter::make('tracking_mode')
-                    ->label(__('assets::filament/resources/product.table.filters.tracking-mode'))
-                    ->options(AssetTrackingMode::class),
-
                 SelectFilter::make('category_id')
                     ->label(__('assets::filament/resources/product.table.filters.category'))
                     ->relationship('category', 'full_name')
                     ->searchable()
+                    ->preload()
                     ->multiple()
                     ->query(fn (Builder $query, array $data): Builder => filled($data['values'] ?? $data['value'] ?? null)
                         ? AssetCategory::applySubtreeFilter($query, $data['values'] ?? $data['value'], 'category_id')
@@ -180,7 +170,8 @@ class ProductsTable
                 SelectFilter::make('company_id')
                     ->label(__('assets::filament/resources/product.table.filters.company'))
                     ->relationship('company', 'name')
-                    ->searchable(),
+                    ->searchable()
+                    ->preload(),
             ])
             ->recordActions([
                 ViewAction::make()->hidden(fn (AssetProduct $record): bool => $record->trashed()),
@@ -244,7 +235,7 @@ class ProductsTable
                             }
                         }),
                     RestoreBulkAction::make(),
-                    AssetProductExporter::configureExportAction(ExportBulkAction::make()
+                    ExportBulkAction::make()
                         ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                         ->icon('heroicon-o-arrow-up-tray')
                         ->exporter(AssetProductExporter::class)
@@ -252,9 +243,9 @@ class ProductsTable
                         ->modalWidth('2xl')
                         ->chunkSize(250)
                         ->visible(fn (): bool => ProductResource::canViewAny())
-                        ->authorize(fn (): bool => ProductResource::canViewAny())),
+                        ->authorize(fn (): bool => ProductResource::canViewAny()),
                 ]),
-                AssetProductExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetProductExporter::class)
@@ -262,7 +253,7 @@ class ProductsTable
                     ->modalWidth('2xl')
                     ->chunkSize(250)
                     ->visible(fn (): bool => ProductResource::canViewAny())
-                    ->authorize(fn (): bool => ProductResource::canViewAny())),
+                    ->authorize(fn (): bool => ProductResource::canViewAny()),
             ]);
     }
 }

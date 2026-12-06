@@ -33,6 +33,8 @@ return [
     'tag-required'                             => 'An asset tag is required because automatic tag generation is disabled.',
     'tag-already-exists'                       => 'The asset tag has already been taken.',
     'serial-already-exists'                    => 'The serial number has already been taken.',
+    'serial-cross-already-exists'              => 'This value is already used as a primary or secondary serial number on another asset.',
+    'serials-must-differ'                      => 'The secondary serial number must differ from the primary serial number.',
     'bulk-name-required'                       => 'An asset name is required when no product is selected.',
     'bulk-empty'                               => 'At least one unit is required.',
     'bulk-too-many'                            => 'A maximum of 200 units can be registered at once.',
@@ -42,15 +44,20 @@ return [
     'bulk-duplicate-in-database'               => 'These values already exist, including archived assets: :values.',
     'bulk-unit-only'                           => 'Bulk unit registration is only available for unit-tracked durable assets. Quantity-tracked assets and consumables should be registered as batches from the asset form.',
     'quantity-must-be-positive'                => 'The quantity must be greater than zero.',
+    'quantity-must-be-non-negative'            => 'The quantity must not be negative.',
     'insufficient-consumable-quantity'         => 'The requested quantity (:requested) exceeds the available balance (:available).',
     'single-employee-only-for-assets'          => 'Fixed assets can only be issued to a single employee.',
     'batch-issue-disabled'                     => 'Batch issuance for consumables is disabled. Select a single employee.',
-
-    'chatter' => [
+    'chatter'                                  => [
         'issued'      => 'Asset issued to :holder.',
         'transferred' => 'Custody transferred to :holder.',
         'returned'    => 'Asset returned with condition :condition.',
         'scrapped'    => 'Asset marked as scrapped.',
         'lost'        => 'Asset marked as lost.',
     ],
+    'holder-required'            => 'An employee or site is required for this custody.',
+    'ambiguous-custody-holder'   => 'Multiple active custodies exist for this asset; please perform the action on the specific active custody record.',
+    'document-lines-required'    => 'At least one asset line is required on a custody document.',
+    'document-already-processed' => 'This custody document has already been processed.',
+    'document-immutable'         => 'Confirmed or cancelled custody documents cannot be modified or deleted.',
 ];

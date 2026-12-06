@@ -33,18 +33,8 @@ class AssetInfolist
                                     ->badge(),
 
                                 TextEntry::make('product.tracking_mode')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.identity.entries.tracking-mode'))
+                                    ->label(__('assets::filament/resources/product.form.sections.general.fields.tracking-mode'))
                                     ->badge(),
-
-                                TextEntry::make('initial_quantity')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.initial-quantity'))
-                                    ->formatStateUsing(fn (mixed $state): string => Asset::formatQuantity($state))
-                                    ->visible(fn (Asset $record): bool => $record->isQuantityTracked() && blank($record->parent_asset_id)),
-
-                                TextEntry::make('quantity')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.available-quantity'))
-                                    ->formatStateUsing(fn (mixed $state): string => Asset::formatQuantity($state))
-                                    ->visible(fn (Asset $record): bool => $record->isQuantityTracked()),
 
                                 TextEntry::make('asset_tag')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.asset-tag'))
@@ -52,14 +42,13 @@ class AssetInfolist
                                     ->weight(FontWeight::Bold)
                                     ->copyable(),
 
-                                TextEntry::make('parentAsset.asset_tag')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.identity.entries.parent-asset'))
-                                    ->icon('heroicon-o-arrow-uturn-left')
-                                    ->copyable()
-                                    ->visible(fn (Asset $record): bool => filled($record->parent_asset_id)),
-
                                 TextEntry::make('serial_no')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.serial-no'))
+                                    ->visible(fn (Asset $record): bool => ! $record->isQuantityTracked())
+                                    ->placeholder('—'),
+
+                                TextEntry::make('secondary_serial_no')
+                                    ->label(__('assets::filament/resources/asset.form.sections.general.fields.secondary-serial-no'))
                                     ->visible(fn (Asset $record): bool => ! $record->isQuantityTracked())
                                     ->placeholder('—'),
 
@@ -75,7 +64,11 @@ class AssetInfolist
                                 TextEntry::make('condition')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.condition'))
                                     ->badge()
-                                    ->visible(fn (Asset $record): bool => ! (bool) $record->product?->isConsumable()),
+                                    ->visible(fn (Asset $record): bool => ! $record->isConsumable()),
+
+                                TextEntry::make('accounting_treatment')
+                                    ->label(__('assets::filament/resources/asset.form.sections.general.fields.accounting-treatment'))
+                                    ->badge(),
                             ])
                             ->columns(2),
 
@@ -89,12 +82,18 @@ class AssetInfolist
                                 TextEntry::make('warranty_until')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.warranty-until'))
                                     ->date()
-                                    ->visible(fn (Asset $record): bool => ! (bool) $record->product?->isConsumable())
+                                    ->visible(fn (Asset $record): bool => ! $record->isConsumable())
                                     ->placeholder('—'),
+
+                                TextEntry::make('unit_cost')
+                                    ->label(__('assets::filament/resources/asset.infolist.sections.acquisition.entries.unit-cost'))
+                                    ->money()
+                                    ->visible(fn (Asset $record): bool => $record->isQuantityTracked())
+                                    ->placeholder('0.00'),
 
                                 TextEntry::make('cost')
                                     ->label(__('assets::filament/resources/asset.form.sections.general.fields.cost'))
-                                    ->numeric(decimalPlaces: 2)
+                                    ->money()
                                     ->placeholder('0.00'),
                             ])
                             ->columns(3),
@@ -110,38 +109,21 @@ class AssetInfolist
                                     ->icon('heroicon-o-building-storefront')
                                     ->placeholder('—'),
 
-                                TextEntry::make('currentEmployee.name')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.current-employee'))
-                                    ->icon('heroicon-o-user')
-                                    ->placeholder('—'),
+                                TextEntry::make('initial_quantity')
+                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.initial-quantity'))
+                                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
+                                    ->visible(fn (Asset $record): bool => $record->isQuantityTracked()),
 
-                                TextEntry::make('currentSite.full_name')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.current-site'))
-                                    ->icon('heroicon-o-map-pin')
-                                    ->placeholder('—'),
+                                TextEntry::make('available_quantity')
+                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.available-quantity'))
+                                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state)),
 
-                                TextEntry::make('currentSite.usage_type')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.site-usage'))
-                                    ->badge()
-                                    ->placeholder('—'),
-
-                                TextEntry::make('issued_at')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.issued-at'))
-                                    ->dateTime()
-                                    ->placeholder('—'),
-
-                                TextEntry::make('expected_return_at')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.expected-return-at'))
-                                    ->date()
-                                    ->visible(fn (Asset $record): bool => ! (bool) $record->product?->isConsumable())
-                                    ->placeholder('—'),
-
-                                TextEntry::make('custody_note')
-                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.custody-note'))
-                                    ->placeholder('—')
-                                    ->columnSpanFull(),
+                                TextEntry::make('held_quantity')
+                                    ->label(__('assets::filament/resources/asset.infolist.sections.custody.entries.held-quantity'))
+                                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
+                                    ->visible(fn (Asset $record): bool => ! $record->isConsumable()),
                             ])
-                            ->columns(2),
+                            ->columns(3),
 
                         Section::make(__('assets::filament/resources/asset.infolist.sections.notes.title'))
                             ->schema([

@@ -31,8 +31,13 @@ class ProductInfolist
                                     ->badge(),
 
                                 TextEntry::make('tracking_mode')
-                                    ->label(__('assets::filament/resources/product.infolist.sections.general.entries.tracking-mode'))
+                                    ->label(__('assets::filament/resources/product.form.sections.general.fields.tracking-mode'))
                                     ->badge(),
+
+                                TextEntry::make('default_accounting_treatment')
+                                    ->label(__('assets::filament/resources/product.form.sections.general.fields.default-accounting-treatment'))
+                                    ->badge()
+                                    ->placeholder(__('assets::filament/resources/product.form.sections.general.fields.default-accounting-treatment-auto')),
 
                                 TextEntry::make('category.full_name')
                                     ->label(__('assets::filament/resources/product.infolist.sections.general.entries.category'))
@@ -45,7 +50,7 @@ class ProductInfolist
 
                                 TextEntry::make('cost')
                                     ->label(__('assets::filament/resources/product.infolist.sections.general.entries.cost'))
-                                    ->numeric(decimalPlaces: 2)
+                                    ->money()
                                     ->placeholder('0.00'),
 
                                 IconEntry::make('is_active')

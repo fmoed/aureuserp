@@ -31,11 +31,11 @@ class EditAsset extends EditRecord
             IssueAssetAction::make(),
             TransferAssetAction::make(),
             ReturnAssetAction::make(),
-            PrintAssetLabelsAction::make(),
             ViewAction::make(),
             ChatterAction::make()
                 ->resource(static::$resource),
             ActionGroup::make([
+                PrintAssetLabelsAction::make(),
                 TerminateAssetAction::make('scrap', AssetStatus::Scrapped),
                 TerminateAssetAction::make('markLost', AssetStatus::Lost),
                 DeleteAction::make()

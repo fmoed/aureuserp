@@ -29,7 +29,6 @@ class AssetCategoriesTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -158,7 +157,7 @@ class AssetCategoriesTable
                                 $action->halt();
                             }
                         }),
-                    AssetCategoryExporter::configureExportAction(ExportBulkAction::make()
+                    ExportBulkAction::make()
                         ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                         ->icon('heroicon-o-arrow-up-tray')
                         ->exporter(AssetCategoryExporter::class)
@@ -166,9 +165,9 @@ class AssetCategoriesTable
                         ->modalWidth('2xl')
                         ->chunkSize(250)
                         ->visible(fn (): bool => AssetCategoryResource::canViewAny())
-                        ->authorize(fn (): bool => AssetCategoryResource::canViewAny())),
+                        ->authorize(fn (): bool => AssetCategoryResource::canViewAny()),
                 ]),
-                AssetCategoryExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetCategoryExporter::class)
@@ -176,7 +175,7 @@ class AssetCategoriesTable
                     ->modalWidth('2xl')
                     ->chunkSize(250)
                     ->visible(fn (): bool => AssetCategoryResource::canViewAny())
-                    ->authorize(fn (): bool => AssetCategoryResource::canViewAny())),
+                    ->authorize(fn (): bool => AssetCategoryResource::canViewAny()),
             ])
             ->emptyStateActions([
                 CreateAction::make()

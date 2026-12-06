@@ -3,6 +3,7 @@
 namespace Webkul\Asset\Database\Factories;
 
 use Illuminate\Database\Eloquent\Factories\Factory;
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetTrackingMode;
 use Webkul\Asset\Models\AssetCategory;
@@ -22,24 +23,26 @@ class AssetProductFactory extends Factory
     public function definition(): array
     {
         return [
-            'category_id'   => fn () => AssetCategory::withoutGlobalScopes()->whereNull('company_id')->value('id')
+            'category_id' => fn () => AssetCategory::withoutGlobalScopes()->whereNull('company_id')->value('id')
                 ?? AssetCategory::factory()->create(['company_id' => null])->id,
-            'type'          => AssetProductType::Asset,
-            'tracking_mode' => AssetTrackingMode::Unit,
-            'name'          => fake()->unique()->words(3, true),
-            'model'         => strtoupper(fake()->bothify('MDL-####')),
-            'cost'          => fake()->randomFloat(2, 100, 5000),
-            'is_active'     => true,
-            'note'          => null,
-            'creator_id'    => User::query()->value('id') ?? User::factory(),
+            'type'                         => AssetProductType::Asset,
+            'tracking_mode'                => AssetTrackingMode::Unit,
+            'default_accounting_treatment' => null,
+            'name'                         => fake()->unique()->words(3, true),
+            'model'                        => strtoupper(fake()->bothify('MDL-####')),
+            'cost'                         => fake()->randomFloat(2, 100, 5000),
+            'is_active'                    => true,
+            'note'                         => null,
+            'creator_id'                   => User::query()->value('id') ?? User::factory(),
         ];
     }
 
     public function consumable(): static
     {
         return $this->state(fn () => [
-            'type'          => AssetProductType::Consumable,
-            'tracking_mode' => AssetTrackingMode::Quantity,
+            'type'                         => AssetProductType::Consumable,
+            'tracking_mode'                => AssetTrackingMode::Quantity,
+            'default_accounting_treatment' => AssetAccountingTreatment::Expensed,
         ]);
     }
 

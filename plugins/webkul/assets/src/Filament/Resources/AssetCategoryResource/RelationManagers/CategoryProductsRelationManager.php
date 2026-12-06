@@ -41,7 +41,6 @@ class CategoryProductsRelationManager extends RelationManager
     public function table(Table $table): Table
     {
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -61,7 +60,7 @@ class CategoryProductsRelationManager extends RelationManager
 
                 TextColumn::make('cost')
                     ->label(__('assets::filament/resources/product.table.columns.cost'))
-                    ->numeric(decimalPlaces: 2)
+                    ->money()
                     ->sortable(),
 
                 TextColumn::make('assets_count')

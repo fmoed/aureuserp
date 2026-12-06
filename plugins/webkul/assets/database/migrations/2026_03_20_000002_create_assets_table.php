@@ -26,25 +26,17 @@ return new class extends Migration
 
             $table->string('asset_tag');
             $table->string('serial_no')->nullable();
+            $table->string('secondary_serial_no')->nullable();
             $table->string('status')->default('available')->index();
             $table->string('condition')->default('new')->index();
+            $table->string('accounting_treatment')->default('capitalized')->index();
 
-            $table->foreignId('current_employee_id')
-                ->nullable()
-                ->constrained('employees_employees')
-                ->nullOnDelete();
-
-            $table->foreignId('current_site_id')
-                ->nullable()
-                ->constrained('asset_sites')
-                ->restrictOnDelete();
-
-            $table->timestamp('issued_at')->nullable();
-            $table->date('expected_return_at')->nullable();
-            $table->text('custody_note')->nullable();
+            $table->decimal('initial_quantity', 15, 4)->default(1);
+            $table->decimal('available_quantity', 15, 4)->default(1);
 
             $table->date('purchase_date')->nullable();
             $table->date('warranty_until')->nullable();
+            $table->decimal('unit_cost', 15, 4)->nullable();
             $table->decimal('cost', 15, 4)->nullable();
             $table->text('note')->nullable();
 
@@ -58,8 +50,13 @@ return new class extends Migration
 
             $table->unique(['company_id', 'asset_tag']);
             $table->unique(['company_id', 'serial_no']);
+            $table->unique(['company_id', 'secondary_serial_no']);
             $table->index(['company_id', 'status']);
             $table->index(['company_id', 'condition']);
+            $table->index(['company_id', 'accounting_treatment']);
+            $table->index(['company_id', 'product_id', 'status']);
+            $table->index(['company_id', 'warehouse_id', 'status']);
+            $table->index(['company_id', 'status', 'deleted_at', 'asset_tag']);
         });
     }
 

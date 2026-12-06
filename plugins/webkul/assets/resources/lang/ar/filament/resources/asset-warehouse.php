@@ -100,7 +100,7 @@ return [
         'warehouse-assets' => [
             'title'   => 'الأصول المحفوظة',
             'columns' => [
-                'asset-tag'     => 'رمز الأصل',
+                'asset-tag'     => 'وسم الأصل',
                 'asset-name'    => 'اسم الأصل',
                 'product'       => 'المنتج',
                 'model'         => 'الموديل',

@@ -7,6 +7,7 @@ require_once __DIR__.'/../../../support/tests/Helpers/CompanyHelper.php';
 use Livewire\Livewire;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
+use Webkul\Asset\Filament\Clusters\Configurations;
 use Webkul\Asset\Filament\Resources\AssetMovementResource;
 use Webkul\Asset\Filament\Resources\AssetMovementResource\Pages\ListAssetMovements;
 use Webkul\Asset\Filament\Resources\AssetResource\Pages\ListAssets;
@@ -156,7 +157,7 @@ it('creates, edits, lists, and views asset products with assets relation manager
 
 it('verifies navigation groups and movement table preset views', function () {
     expect(AssetMovementResource::getNavigationGroup())->toBe(NavigationGroup::Assets);
-    expect(ProductResource::getNavigationGroup())->toBe(NavigationGroup::Assets);
+    expect(ProductResource::getCluster())->toBe(Configurations::class);
 
     FilamentHelper::actingAs([
         'view_any_asset_asset',

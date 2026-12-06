@@ -9,9 +9,6 @@ use Spatie\Permission\PermissionRegistrar;
 
 class RolePermissionSeeder extends Seeder
 {
-    /**
-     * Seed the asset plugin permissions and standard operational roles.
-     */
     public function run(): void
     {
         if (! class_exists(Role::class) || ! class_exists(Permission::class)) {
@@ -84,6 +81,16 @@ class RolePermissionSeeder extends Seeder
             'force_delete_asset_asset',
             'force_delete_any_asset_asset',
 
+            'view_any_asset_asset::custody',
+            'view_asset_asset::custody',
+
+            'view_any_asset_custody::document',
+            'view_asset_custody::document',
+            'create_asset_custody::document',
+            'update_asset_custody::document',
+            'delete_asset_custody::document',
+            'delete_any_asset_custody::document',
+
             'view_any_asset_product',
             'view_asset_product',
             'create_asset_product',
@@ -143,6 +150,10 @@ class RolePermissionSeeder extends Seeder
                 'view_asset_asset',
                 'create_asset_asset',
                 'update_asset_asset',
+                'view_any_asset_asset::custody',
+                'view_asset_asset::custody',
+                'view_any_asset_custody::document',
+                'view_asset_custody::document',
                 'view_any_asset_product',
                 'view_asset_product',
                 'create_asset_product',
@@ -165,9 +176,14 @@ class RolePermissionSeeder extends Seeder
             'Custody Manager' => [
                 'view_any_asset_asset',
                 'view_asset_asset',
-                'update_asset_asset',
-                'delete_asset_asset',
-                'delete_any_asset_asset',
+                'view_any_asset_asset::custody',
+                'view_asset_asset::custody',
+                'view_any_asset_custody::document',
+                'view_asset_custody::document',
+                'create_asset_custody::document',
+                'update_asset_custody::document',
+                'delete_asset_custody::document',
+                'delete_any_asset_custody::document',
                 'view_any_asset_asset::site',
                 'view_asset_asset::site',
                 'create_asset_asset::site',
@@ -190,7 +206,12 @@ class RolePermissionSeeder extends Seeder
             'Custody Officer' => [
                 'view_any_asset_asset',
                 'view_asset_asset',
-                'update_asset_asset',
+                'view_any_asset_asset::custody',
+                'view_asset_asset::custody',
+                'view_any_asset_custody::document',
+                'view_asset_custody::document',
+                'create_asset_custody::document',
+                'update_asset_custody::document',
                 'view_any_asset_asset::site',
                 'view_asset_asset::site',
                 'view_any_asset_asset::warehouse',

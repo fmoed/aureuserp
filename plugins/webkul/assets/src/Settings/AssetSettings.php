@@ -30,6 +30,12 @@ class AssetSettings extends Settings
 
     public bool $require_attachments_on_custody = false;
 
+    public string $custody_document_prefix = 'CUS-';
+
+    public int $custody_document_padding = 5;
+
+    public ?string $custody_receipt_terms = null;
+
     public bool $enable_consumables_batch_issue = true;
 
     public bool $auto_fill_consumable_employees_by_site = true;
@@ -47,6 +53,8 @@ class AssetSettings extends Settings
     public bool $restrict_termination_to_managers = false;
 
     public ?float $termination_approval_cost_threshold = null;
+
+    public ?float $capitalization_threshold = null;
 
     public static function group(): string
     {

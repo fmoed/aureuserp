@@ -7,24 +7,28 @@ use Filament\Support\Facades\FilamentView;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\HtmlString;
 use Webkul\Asset\Database\Seeders\DatabaseSeeder;
 use Webkul\Asset\Database\Seeders\RolePermissionSeeder;
 use Webkul\Asset\Filament\Resources\AssetSiteResource\RelationManagers\SiteAssetsRelationManager;
 use Webkul\Asset\Models\Asset;
 use Webkul\Asset\Models\AssetCategory;
+use Webkul\Asset\Models\AssetCustody;
 use Webkul\Asset\Models\AssetMovement;
 use Webkul\Asset\Models\AssetProduct;
 use Webkul\Asset\Models\AssetSite;
 use Webkul\Asset\Models\AssetWarehouse;
+use Webkul\Asset\Models\CustodyDocument;
 use Webkul\Asset\Observers\EmployeeObserver;
 use Webkul\Asset\Policies\AssetCategoryPolicy;
+use Webkul\Asset\Policies\AssetCustodyPolicy;
 use Webkul\Asset\Policies\AssetMovementPolicy;
 use Webkul\Asset\Policies\AssetPolicy;
 use Webkul\Asset\Policies\AssetProductPolicy;
 use Webkul\Asset\Policies\AssetSitePolicy;
 use Webkul\Asset\Policies\AssetWarehousePolicy;
+use Webkul\Asset\Policies\CustodyDocumentPolicy;
 use Webkul\Asset\Services\AssetCustodyService;
+use Webkul\Asset\Services\CustodyDocumentService;
 use Webkul\Asset\Settings\AssetSettings;
 use Webkul\Chatter\Services\ChatterCleanupService;
 use Webkul\Employee\Models\Employee;
@@ -45,17 +49,16 @@ class AssetServiceProvider extends PackageServiceProvider
         $package->name(static::$name)
             ->hasViews()
             ->hasTranslations()
+            ->hasRoute('web')
             ->hasMigrations([
                 '2026_03_20_000001_create_asset_sites_table',
                 '2026_03_20_000002_create_assets_table',
-                '2026_03_20_000003_create_asset_assignments_table',
-                '2026_11_03_000001_add_consumable_quantities_to_assets_tables',
-                '2026_11_04_000001_add_tracking_mode_and_parent_asset_to_assets_tables',
+                '2026_03_20_000003_create_custody_documents_and_custodies_tables',
+                '2026_03_20_000004_create_asset_movements_table',
             ])
             ->runsMigrations()
             ->hasSettings([
                 '2026_03_20_000001_create_assets_settings',
-                '2026_11_03_000001_add_consumables_settings_to_assets_settings',
             ])
             ->runsSettings()
             ->hasDependencies(['employees'])
@@ -70,13 +73,17 @@ class AssetServiceProvider extends PackageServiceProvider
             })
             ->hasUninstallCommand(function (UninstallCommand $command): void {
                 $command->endWith(function (): void {
-                    SequenceService::purge([AssetCustodyService::SEQUENCE_CODE]);
+                    SequenceService::purge([
+                        AssetCustodyService::SEQUENCE_CODE,
+                        CustodyDocumentService::SEQUENCE_CODE,
+                    ]);
 
                     ChatterCleanupService::purgeForModels([
                         Asset::class,
                         AssetProduct::class,
                         AssetSite::class,
                         AssetWarehouse::class,
+                        CustodyDocument::class,
                     ]);
                 });
             })
@@ -94,273 +101,18 @@ class AssetServiceProvider extends PackageServiceProvider
             fn (): View => view('table-views::filament.resources.pages.list-records.favorites-views'),
             scopes: SiteAssetsRelationManager::class,
         );
-
-        FilamentView::registerRenderHook(
-            PanelsRenderHook::STYLES_AFTER,
-            fn (): HtmlString => new HtmlString('<style>
-.fi-ta-sticky-scroll .fi-ta-content-ctn {
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-}
-.fi-ta-sticky-scroll .fi-ta-content-ctn::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
-}
-.fi-ta-floating-hscroll {
-    position: fixed;
-    bottom: 0;
-    z-index: 30;
-    overflow-x: auto;
-    overflow-y: hidden;
-    height: 14px;
-    background-color: rgba(156, 163, 175, 0.16);
-    border-top: 1px solid rgba(156, 163, 175, 0.25);
-    backdrop-filter: blur(6px);
-    scrollbar-width: thin;
-}
-.fi-ta-floating-hscroll::-webkit-scrollbar {
-    height: 12px;
-}
-.fi-ta-floating-hscroll::-webkit-scrollbar-thumb {
-    background-color: rgba(156, 163, 175, 0.55);
-    border-radius: 6px;
-}
-.fi-ta-floating-hscroll[hidden] {
-    display: none !important;
-}
-.fi-ta-hscroll-track {
-    height: 1px;
-}
-.fi-fo-select-scrollable .fi-select-input-value-badges-ctn {
-    max-height: 7.5rem;
-    overflow-y: auto;
-    padding-inline-end: 0.25rem;
-    scrollbar-width: thin;
-}
-</style>'),
-        );
-
-        FilamentView::registerRenderHook(
-            PanelsRenderHook::SCRIPTS_AFTER,
-            fn (): HtmlString => new HtmlString(<<<'JS'
-<script>
-(() => {
-    if (window.__fiTaFloatingHScroll) {
-        return;
-    }
-
-    window.__fiTaFloatingHScroll = true;
-
-    let floatingBar = null;
-    let track = null;
-    let activeContentCtn = null;
-    let resizeObserver = null;
-    let scheduled = false;
-
-    const buildBar = () => {
-        floatingBar = document.createElement('div');
-        floatingBar.className = 'fi-ta-floating-hscroll';
-        floatingBar.hidden = true;
-
-        track = document.createElement('div');
-        track.className = 'fi-ta-hscroll-track';
-
-        floatingBar.append(track);
-        document.body.append(floatingBar);
-
-        floatingBar.addEventListener('scroll', () => {
-            if (! activeContentCtn || floatingBar.__fiTaSyncing) {
-                return;
-            }
-
-            activeContentCtn.scrollLeft = floatingBar.scrollLeft;
-        });
-
-        return floatingBar;
-    };
-
-    const ensureBar = () => {
-        if (! floatingBar || ! floatingBar.isConnected) {
-            buildBar();
-        }
-
-        return floatingBar;
-    };
-
-    const bindContentCtn = (contentCtn) => {
-        if (contentCtn.__fiTaFloatingBound) {
-            return;
-        }
-
-        contentCtn.__fiTaFloatingBound = true;
-
-        contentCtn.addEventListener('scroll', () => {
-            if (contentCtn !== activeContentCtn || ! floatingBar || floatingBar.__fiTaSyncing) {
-                return;
-            }
-
-            floatingBar.__fiTaSyncing = true;
-            floatingBar.scrollLeft = contentCtn.scrollLeft;
-
-            window.requestAnimationFrame(() => {
-                if (floatingBar) {
-                    floatingBar.__fiTaSyncing = false;
-                }
-            });
-        });
-    };
-
-    const isInViewport = (rect) => rect.top < (window.innerHeight - 20) && rect.bottom > 40;
-
-    const measure = () => {
-        const bar = ensureBar();
-
-        const candidates = Array.from(
-            document.querySelectorAll('.fi-ta-sticky-scroll .fi-ta-content-ctn'),
-        );
-
-        candidates.forEach(bindContentCtn);
-
-        let active = null;
-        let activeRect = null;
-        let fallback = null;
-        let fallbackRect = null;
-
-        for (const contentCtn of candidates) {
-            if (contentCtn.scrollWidth <= (contentCtn.clientWidth + 2)) {
-                continue;
-            }
-
-            const rect = contentCtn.getBoundingClientRect();
-
-            if (isInViewport(rect)) {
-                active = contentCtn;
-                activeRect = rect;
-
-                break;
-            }
-
-            if (! fallback) {
-                fallback = contentCtn;
-                fallbackRect = rect;
-            }
-        }
-
-        if (! active && fallback) {
-            active = fallback;
-            activeRect = fallbackRect;
-        }
-
-        if (activeContentCtn !== active) {
-            activeContentCtn = active;
-
-            if (resizeObserver) {
-                resizeObserver.disconnect();
-            }
-
-            if (active && typeof ResizeObserver !== 'undefined') {
-                resizeObserver = new ResizeObserver(scheduleUpdate);
-                resizeObserver.observe(active);
-
-                if (active.firstElementChild) {
-                    resizeObserver.observe(active.firstElementChild);
-                }
-            }
-        }
-
-        if (! active || ! activeRect || ! isInViewport(activeRect)) {
-            if (! bar.hidden) {
-                bar.hidden = true;
-            }
-
-            return;
-        }
-
-        const dir = getComputedStyle(active).direction;
-        const leftPx = activeRect.left + 'px';
-        const widthPx = activeRect.width + 'px';
-        const trackWidthPx = active.scrollWidth + 'px';
-        const scrollLeft = active.scrollLeft;
-        const wasHidden = bar.hidden;
-        const currentScrollLeft = wasHidden ? null : bar.scrollLeft;
-
-        if (wasHidden) {
-            bar.hidden = false;
-        }
-        if (bar.style.left !== leftPx) {
-            bar.style.left = leftPx;
-        }
-        if (bar.style.width !== widthPx) {
-            bar.style.width = widthPx;
-        }
-        if (bar.dir !== dir) {
-            bar.dir = dir;
-        }
-        if (track.style.width !== trackWidthPx) {
-            track.style.width = trackWidthPx;
-        }
-
-        if (wasHidden || currentScrollLeft !== scrollLeft) {
-            bar.__fiTaSyncing = true;
-            bar.scrollLeft = scrollLeft;
-
-            window.requestAnimationFrame(() => {
-                if (floatingBar) {
-                    floatingBar.__fiTaSyncing = false;
-                }
-            });
-        }
-    };
-
-    const scheduleUpdate = () => {
-        if (scheduled) {
-            return;
-        }
-
-        scheduled = true;
-
-        window.requestAnimationFrame(() => {
-            scheduled = false;
-
-            measure();
-        });
-    };
-
-    const boot = () => {
-        ensureBar();
-
-        new MutationObserver(scheduleUpdate).observe(document.documentElement, {
-            childList: true,
-            subtree: true,
-        });
-
-        window.addEventListener('scroll', scheduleUpdate, { passive: true });
-        window.addEventListener('resize', scheduleUpdate);
-        document.addEventListener('livewire:navigated', scheduleUpdate);
-
-        measure();
-    };
-
-    if (document.body) {
-        boot();
-    } else {
-        document.addEventListener('DOMContentLoaded', boot, { once: true });
-    }
-})();
-</script>
-JS),
-        );
     }
 
     public function packageBooted(): void
     {
         Gate::policy(Asset::class, AssetPolicy::class);
         Gate::policy(AssetCategory::class, AssetCategoryPolicy::class);
+        Gate::policy(AssetCustody::class, AssetCustodyPolicy::class);
         Gate::policy(AssetMovement::class, AssetMovementPolicy::class);
         Gate::policy(AssetProduct::class, AssetProductPolicy::class);
         Gate::policy(AssetSite::class, AssetSitePolicy::class);
         Gate::policy(AssetWarehouse::class, AssetWarehousePolicy::class);
+        Gate::policy(CustodyDocument::class, CustodyDocumentPolicy::class);
 
         if (! Package::isPluginInstalled(static::$name)) {
             return;

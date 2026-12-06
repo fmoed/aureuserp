@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Database\Factories\AssetFactory;
+use Webkul\Asset\Enums\AssetAccountingTreatment;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetProductType;
 use Webkul\Asset\Enums\AssetSourceType;
@@ -19,7 +20,6 @@ use Webkul\Asset\Services\AssetCustodyService;
 use Webkul\Asset\Settings\AssetSettings;
 use Webkul\Chatter\Traits\HasChatter;
 use Webkul\Chatter\Traits\HasLogActivity;
-use Webkul\Employee\Models\Employee;
 use Webkul\Field\Traits\HasCustomFields;
 use Webkul\Security\Models\User;
 use Webkul\Support\Models\Company;
@@ -41,32 +41,23 @@ class Asset extends Model
 
     public ?array $initialAttachments = null;
 
-    public ?int $initialConsumableEmployeeId = null;
-
-    public ?int $initialConsumableSiteId = null;
-
-    public bool $allowServiceCostAdjustment = false;
-
-    protected ?bool $cachedOperationalHistory = null;
+    public bool $skipInitialMovement = false;
 
     protected $fillable = [
         'company_id',
         'product_id',
-        'parent_asset_id',
         'warehouse_id',
         'asset_tag',
         'serial_no',
+        'secondary_serial_no',
         'status',
         'condition',
+        'accounting_treatment',
         'initial_quantity',
-        'quantity',
-        'current_employee_id',
-        'current_site_id',
-        'issued_at',
-        'expected_return_at',
-        'custody_note',
+        'available_quantity',
         'purchase_date',
         'warranty_until',
+        'unit_cost',
         'cost',
         'note',
         'creator_id',
@@ -74,31 +65,26 @@ class Asset extends Model
     ];
 
     protected $casts = [
-        'status'             => AssetStatus::class,
-        'condition'          => AssetCondition::class,
-        'initial_quantity'   => 'decimal:4',
-        'quantity'           => 'decimal:4',
-        'issued_at'          => 'datetime',
-        'expected_return_at' => 'date',
-        'purchase_date'      => 'date',
-        'warranty_until'     => 'date',
-        'cost'               => 'decimal:4',
+        'status'               => AssetStatus::class,
+        'condition'            => AssetCondition::class,
+        'accounting_treatment' => AssetAccountingTreatment::class,
+        'initial_quantity'     => 'decimal:4',
+        'available_quantity'   => 'decimal:4',
+        'purchase_date'        => 'date',
+        'warranty_until'       => 'date',
+        'unit_cost'            => 'decimal:4',
+        'cost'                 => 'decimal:4',
     ];
 
-    protected function resolveProduct(): ?AssetProduct
+    public static function formatQuantity(float|int|string|null $quantity): string
     {
-        if ($this->relationLoaded('product') && $this->product) {
-            return $this->product;
+        if ($quantity === null || $quantity === '') {
+            return '0';
         }
 
-        if (blank($this->product_id)) {
-            return null;
-        }
+        $formatted = number_format((float) $quantity, 4, '.', '');
 
-        return AssetProduct::withoutGlobalScopes()
-            ->withTrashed()
-            ->whereKey($this->product_id)
-            ->first();
+        return rtrim(rtrim($formatted, '0'), '.') ?: '0';
     }
 
     public function isConsumable(): bool
@@ -114,6 +100,26 @@ class Asset extends Model
     public function isQuantityTrackedAsset(): bool
     {
         return $this->resolveProduct()?->isQuantityTrackedAsset() ?? false;
+    }
+
+    public function isUnitTrackedAsset(): bool
+    {
+        return $this->resolveProduct()?->isUnitTrackedAsset() ?? false;
+    }
+
+    protected function resolveProduct(): ?AssetProduct
+    {
+        if ($this->relationLoaded('product') && $this->product) {
+            return $this->product;
+        }
+
+        if (blank($this->product_id)) {
+            return null;
+        }
+
+        return AssetProduct::withoutGlobalScopes()
+            ->withTrashed()
+            ->find($this->product_id);
     }
 
     public static function resolveDefaultWarehouseId(?int $companyId): ?int
@@ -136,6 +142,68 @@ class Asset extends Model
 
     protected static function booted(): void
     {
+        static::saving(function (self $asset): void {
+            $errors = [];
+            $serial = trim((string) $asset->serial_no);
+            $secondarySerial = trim((string) $asset->secondary_serial_no);
+
+            $asset->serial_no = $serial === '' ? null : $serial;
+            $asset->secondary_serial_no = $secondarySerial === '' ? null : $secondarySerial;
+
+            if ($asset->isQuantityTracked()) {
+                $asset->serial_no = null;
+                $asset->secondary_serial_no = null;
+            }
+
+            if ((float) $asset->available_quantity < 0) {
+                $errors['available_quantity'] = __('assets::services/asset-custody.quantity-must-be-non-negative');
+            }
+
+            if ((float) $asset->initial_quantity < 0) {
+                $errors['initial_quantity'] = __('assets::services/asset-custody.quantity-must-be-non-negative');
+            }
+
+            $shouldValidateSerials = ! $asset->exists || $asset->isDirty([
+                'company_id',
+                'product_id',
+                'serial_no',
+                'secondary_serial_no',
+            ]);
+
+            if ($shouldValidateSerials && filled($asset->serial_no) && filled($asset->secondary_serial_no) && strcasecmp($asset->serial_no, $asset->secondary_serial_no) === 0) {
+                $errors['secondary_serial_no'] = __('assets::services/asset-custody.serials-must-differ');
+            }
+
+            $companyId = $asset->company_id ?: app(CompanyContext::class)->currentId();
+
+            if ($shouldValidateSerials && $companyId && (filled($asset->serial_no) || filled($asset->secondary_serial_no))) {
+                $query = static::withoutGlobalScopes()
+                    ->withTrashed()
+                    ->where('company_id', $companyId)
+                    ->when($asset->exists, fn ($query) => $query->whereKeyNot($asset->getKey()));
+
+                if (filled($asset->serial_no) && (clone $query)
+                    ->where(fn ($serialQuery) => $serialQuery
+                        ->where('serial_no', $asset->serial_no)
+                        ->orWhere('secondary_serial_no', $asset->serial_no))
+                    ->exists()) {
+                    $errors['serial_no'] = __('assets::services/asset-custody.serial-cross-already-exists');
+                }
+
+                if (filled($asset->secondary_serial_no) && (clone $query)
+                    ->where(fn ($serialQuery) => $serialQuery
+                        ->where('serial_no', $asset->secondary_serial_no)
+                        ->orWhere('secondary_serial_no', $asset->secondary_serial_no))
+                    ->exists()) {
+                    $errors['secondary_serial_no'] = __('assets::services/asset-custody.serial-cross-already-exists');
+                }
+            }
+
+            if ($errors !== []) {
+                throw ValidationException::withMessages($errors);
+            }
+        });
+
         static::creating(function (self $asset): void {
             if (blank($asset->company_id)) {
                 $asset->company_id = app(CompanyContext::class)->currentId();
@@ -166,104 +234,60 @@ class Asset extends Model
             }
 
             $isConsumable = $product->type === AssetProductType::Consumable;
-            $isQuantityTrackedAsset = $product->isQuantityTrackedAsset();
-            $isQuantityTracked = $isConsumable || $isQuantityTrackedAsset;
-            $isChildRecord = filled($asset->parent_asset_id);
+            $isQuantityTracked = $product->isQuantityTracked();
 
-            if ($isConsumable) {
-                if ($isChildRecord) {
-                    $enteredQuantity = (float) ($asset->quantity ?? 1);
+            if (blank($asset->status)) {
+                $asset->status = AssetStatus::Available;
+            }
 
-                    if ($enteredQuantity <= 0) {
-                        throw ValidationException::withMessages([
-                            'quantity' => __('assets::services/asset-custody.quantity-must-be-positive'),
-                        ]);
-                    }
+            if ($isQuantityTracked) {
+                $enteredQuantity = (float) ($asset->initial_quantity ?? $asset->available_quantity ?? 1);
 
-                    $asset->initial_quantity = (float) ($asset->initial_quantity ?? 0);
-                    $asset->quantity = $enteredQuantity;
-                } else {
-                    $enteredQuantity = (float) ($asset->initial_quantity ?? $asset->quantity ?? 1);
-
-                    if ($enteredQuantity <= 0) {
-                        throw ValidationException::withMessages([
-                            'initial_quantity' => __('assets::services/asset-custody.quantity-must-be-positive'),
-                        ]);
-                    }
-
-                    $asset->initial_quantity = $enteredQuantity;
+                if ($enteredQuantity <= 0) {
+                    throw ValidationException::withMessages([
+                        'initial_quantity' => __('assets::services/asset-custody.quantity-must-be-positive'),
+                    ]);
                 }
 
+                $asset->initial_quantity = $enteredQuantity;
                 $asset->serial_no = null;
-                $asset->warranty_until = null;
-                $asset->condition = AssetCondition::New;
-                $asset->expected_return_at = null;
-            } elseif ($isQuantityTrackedAsset) {
-                $asset->serial_no = null;
+                $asset->secondary_serial_no = null;
 
-                if ($isChildRecord) {
-                    $enteredQuantity = (float) ($asset->quantity ?? 1);
+                if ($isConsumable) {
+                    $asset->warranty_until = null;
+                    $asset->condition = AssetCondition::New;
+                }
 
-                    if ($enteredQuantity <= 0) {
-                        throw ValidationException::withMessages([
-                            'quantity' => __('assets::services/asset-custody.quantity-must-be-positive'),
-                        ]);
-                    }
-
-                    $asset->initial_quantity = (float) ($asset->initial_quantity ?? 0);
-                    $asset->quantity = $enteredQuantity;
+                if ($asset->status === AssetStatus::Available) {
+                    $asset->available_quantity = $asset->getAttribute('available_quantity') !== null
+                        ? (float) $asset->available_quantity
+                        : $enteredQuantity;
                 } else {
-                    $enteredQuantity = (float) ($asset->initial_quantity ?? $asset->quantity ?? 1);
-
-                    if ($enteredQuantity <= 0) {
-                        throw ValidationException::withMessages([
-                            'initial_quantity' => __('assets::services/asset-custody.quantity-must-be-positive'),
-                        ]);
-                    }
-
-                    $asset->initial_quantity = $enteredQuantity;
-                    $asset->quantity = (float) ($asset->quantity ?? $enteredQuantity);
+                    $asset->available_quantity = (float) ($asset->getAttribute('available_quantity') ?? 0);
                 }
             } else {
                 $asset->initial_quantity = 1;
-                $asset->quantity = 1;
+                $asset->available_quantity = $asset->status === AssetStatus::Available ? 1 : 0;
             }
 
-            if (! $isChildRecord && (blank($asset->cost) || (float) $asset->cost === 0.0) && filled($product->cost)) {
-                $asset->cost = $product->cost;
-            }
+            static::syncCosts($asset, $product, $isQuantityTracked);
 
-            if (blank($asset->status)) {
-                if (blank($asset->warehouse_id) && (filled($asset->current_employee_id) || filled($asset->current_site_id))) {
-                    $asset->status = AssetStatus::Held;
-                    $asset->issued_at ??= now();
-                } else {
-                    $asset->status = AssetStatus::Available;
+            if ($isConsumable) {
+                if (filled($asset->accounting_treatment) && $asset->accounting_treatment !== AssetAccountingTreatment::Expensed) {
+                    throw ValidationException::withMessages([
+                        'accounting_treatment' => __('assets::models/asset.consumable-cannot-be-capitalized'),
+                    ]);
                 }
+
+                $asset->accounting_treatment = AssetAccountingTreatment::Expensed;
+            } elseif (blank($asset->accounting_treatment)) {
+                $asset->accounting_treatment = $product->resolveAccountingTreatment(
+                    filled($asset->cost) ? (float) $asset->cost : null
+                );
             }
 
             if ($asset->status === AssetStatus::Available && blank($asset->warehouse_id)) {
                 $asset->warehouse_id = static::resolveDefaultWarehouseId((int) $asset->company_id);
-            }
-
-            if ($isConsumable && (filled($asset->current_employee_id) || filled($asset->current_site_id) || $asset->status === AssetStatus::Consumed)) {
-                app(AssetCustodyService::class)->validateConsumableHolder($asset);
-
-                if (app(AssetSettings::class)->require_attachments_on_consumable_issue && blank($asset->initialAttachments)) {
-                    throw ValidationException::withMessages([
-                        'initial_attachments' => __('assets::services/asset-custody.attachments-required'),
-                    ]);
-                }
-
-                $asset->initialConsumableEmployeeId = filled($asset->current_employee_id) ? (int) $asset->current_employee_id : null;
-                $asset->initialConsumableSiteId = filled($asset->current_site_id) ? (int) $asset->current_site_id : null;
-                $asset->status = AssetStatus::Consumed;
-                $asset->quantity = 0;
-                $asset->warehouse_id = null;
-                $asset->current_employee_id = null;
-                $asset->current_site_id = null;
-            } elseif ($isConsumable && ! $isChildRecord) {
-                $asset->quantity = $asset->initial_quantity;
             }
 
             CompanyConsistencyGuard::assert(
@@ -273,33 +297,11 @@ class Asset extends Model
             );
 
             if ($asset->status === AssetStatus::Available) {
-                if (blank($asset->warehouse_id) || ! AssetWarehouse::withoutGlobalScopes()->whereKey($asset->warehouse_id)->where('is_active', true)->whereNull('deleted_at')->exists()) {
-                    throw ValidationException::withMessages([
-                        'warehouse_id' => __('assets::services/asset-custody.warehouse-required'),
-                    ]);
-                }
-
-                $asset->current_employee_id = null;
-                $asset->current_site_id = null;
-                $asset->issued_at = null;
-                $asset->expected_return_at = null;
-                $asset->custody_note = null;
-            } elseif ($asset->status === AssetStatus::Held) {
-                app(AssetCustodyService::class)->validateHeldState($asset);
-                $asset->issued_at ??= now();
-
-                if (app(AssetSettings::class)->require_expected_return_date && filled($asset->current_employee_id) && blank($asset->expected_return_at)) {
-                    throw ValidationException::withMessages([
-                        'expected_return_at' => __('assets::services/asset-custody.expected-return-required'),
-                    ]);
-                }
-            } elseif (in_array($asset->status, [AssetStatus::Scrapped, AssetStatus::Lost], true)) {
+                static::assertActiveWarehouse($asset->warehouse_id);
+            } elseif (! $isQuantityTracked && $asset->status !== AssetStatus::Available) {
                 $asset->warehouse_id = null;
-                $asset->current_employee_id = null;
-                $asset->current_site_id = null;
-                $asset->issued_at = null;
-                $asset->expected_return_at = null;
-                $asset->custody_note = null;
+            } elseif (in_array($asset->status, [AssetStatus::Consumed, AssetStatus::Scrapped, AssetStatus::Lost], true) && (float) $asset->available_quantity <= 0) {
+                $asset->warehouse_id = null;
             }
 
             $settings = app(AssetSettings::class);
@@ -326,95 +328,42 @@ class Asset extends Model
         });
 
         static::created(function (self $asset): void {
-            if (filled($asset->parent_asset_id)) {
+            if ($asset->skipInitialMovement) {
                 return;
             }
 
             if (in_array($asset->status, [AssetStatus::Available, AssetStatus::Held, AssetStatus::Consumed], true)) {
-                $isConsumed = $asset->status === AssetStatus::Consumed;
-                $sourceType = $asset->initialSourceType ?? AssetSourceType::Manual;
-                $toEmployeeId = $isConsumed ? $asset->initialConsumableEmployeeId : $asset->current_employee_id;
-                $toSiteId = $isConsumed ? $asset->initialConsumableSiteId : $asset->current_site_id;
-                $occurredAt = $asset->issued_at ?? $asset->created_at ?? now();
-                $performedBy = $asset->creator_id ?? Auth::id();
-                $note = $asset->custody_note ?? $asset->note;
-
                 AssetMovement::query()->create([
                     'company_id'           => $asset->company_id,
                     'asset_id'             => $asset->id,
                     'type'                 => MovementType::Registered,
                     'quantity'             => $asset->initial_quantity ?? 1,
-                    'source_type'          => $sourceType,
+                    'source_type'          => $asset->initialSourceType ?? AssetSourceType::Manual,
                     'reference_type'       => $asset->initialReference?->getMorphClass(),
                     'reference_id'         => $asset->initialReference?->getKey(),
                     'to_warehouse_id'      => $asset->warehouse_id,
-                    'to_employee_id'       => $toEmployeeId,
-                    'to_site_id'           => $toSiteId,
                     'condition'            => $asset->condition,
-                    'occurred_at'          => $occurredAt,
-                    'expected_return_at'   => $asset->expected_return_at,
-                    'performed_by_user_id' => $performedBy,
-                    'note'                 => $asset->note ?? $asset->custody_note,
+                    'occurred_at'          => $asset->created_at ?? now(),
+                    'performed_by_user_id' => $asset->creator_id ?? Auth::id(),
+                    'note'                 => $asset->note,
                     'attachments'          => $asset->initialAttachments,
                 ]);
-
-                // Record a dedicated Issued movement when registered directly into custody.
-                if (in_array($asset->status, [AssetStatus::Held, AssetStatus::Consumed], true)) {
-                    AssetMovement::query()->create([
-                        'company_id'           => $asset->company_id,
-                        'asset_id'             => $asset->id,
-                        'type'                 => MovementType::Issued,
-                        'quantity'             => $asset->initial_quantity ?? 1,
-                        'source_type'          => $sourceType,
-                        'reference_type'       => $asset->initialReference?->getMorphClass(),
-                        'reference_id'         => $asset->initialReference?->getKey(),
-                        'to_employee_id'       => $toEmployeeId,
-                        'to_site_id'           => $toSiteId,
-                        'condition'            => $asset->condition,
-                        'occurred_at'          => $occurredAt,
-                        'expected_return_at'   => $asset->expected_return_at,
-                        'performed_by_user_id' => $performedBy,
-                        'note'                 => $note,
-                        'attachments'          => $asset->initialAttachments,
-                    ]);
-                }
             }
         });
 
         static::updating(function (self $asset): void {
-            $originalStatus = $asset->getOriginal('status');
-            $originalStatusEnum = $originalStatus instanceof AssetStatus
-                ? $originalStatus
-                : AssetStatus::tryFrom((string) $originalStatus);
-
-            if (
-                $asset->isDirty('status')
-                && in_array($originalStatusEnum, [AssetStatus::Scrapped, AssetStatus::Lost, AssetStatus::Consumed], true)
-                && $asset->status !== $originalStatusEnum
-            ) {
-                throw ValidationException::withMessages([
-                    'status' => __('assets::models/asset.terminal-status-irreversible'),
-                ]);
-            }
+            $product = $asset->resolveProduct();
+            $isConsumable = $product?->isConsumable() ?? false;
+            $isQuantityTracked = $product?->isQuantityTracked() ?? false;
 
             if ($asset->isDirty('product_id')) {
-                if ($asset->hasOperationalHistory(fresh: true)) {
-                    throw ValidationException::withMessages([
-                        'product_id' => __('assets::models/asset.product-immutable'),
-                    ]);
-                }
-
                 $originalProduct = AssetProduct::withoutGlobalScopes()
                     ->withTrashed()
                     ->find($asset->getOriginal('product_id'));
 
-                $newProduct = AssetProduct::withoutGlobalScopes()
-                    ->withTrashed()
-                    ->find($asset->product_id);
-
                 if (
-                    $originalProduct?->type !== $newProduct?->type
-                    || $originalProduct?->tracking_mode !== $newProduct?->tracking_mode
+                    $originalProduct?->type !== $product?->type
+                    || $originalProduct?->tracking_mode !== $product?->tracking_mode
                 ) {
                     throw ValidationException::withMessages([
                         'product_id' => __('assets::models/asset.product-type-immutable'),
@@ -422,21 +371,14 @@ class Asset extends Model
                 }
             }
 
-            if ($asset->isDirty('cost') && ! $asset->allowServiceCostAdjustment && $asset->hasOperationalHistory(fresh: true)) {
+            if ($isConsumable && $asset->accounting_treatment !== AssetAccountingTreatment::Expensed) {
                 throw ValidationException::withMessages([
-                    'cost' => __('assets::models/asset.cost-immutable'),
-                ]);
-            }
-
-            if ($asset->isDirty('initial_quantity') && $asset->hasOperationalHistory(fresh: true)) {
-                throw ValidationException::withMessages([
-                    'initial_quantity' => __('assets::models/asset.initial-quantity-immutable'),
+                    'accounting_treatment' => __('assets::models/asset.consumable-cannot-be-capitalized'),
                 ]);
             }
 
             if ($asset->isDirty('company_id')) {
-                $hasCustodyOrHistory = $asset->getOriginal('status') === AssetStatus::Held
-                    || $asset->status === AssetStatus::Held
+                $hasCustodyOrHistory = AssetCustody::withoutGlobalScopes()->where('asset_id', $asset->id)->exists()
                     || AssetMovement::withoutGlobalScopes()
                         ->where('asset_id', $asset->id)
                         ->where('type', '!=', MovementType::Registered)
@@ -457,47 +399,45 @@ class Asset extends Model
                 );
             }
 
-            if ($asset->status === AssetStatus::Available) {
-                if (blank($asset->warehouse_id) || ! AssetWarehouse::withoutGlobalScopes()->whereKey($asset->warehouse_id)->where('is_active', true)->whereNull('deleted_at')->exists()) {
-                    throw ValidationException::withMessages([
-                        'warehouse_id' => __('assets::services/asset-custody.warehouse-required'),
-                    ]);
-                }
+            if (($asset->isDirty('cost') || $asset->isDirty('unit_cost') || $asset->isDirty('initial_quantity')) && $product) {
+                static::syncCosts($asset, $product, $isQuantityTracked);
             }
 
-            if ($asset->isDirty('serial_no') && blank($asset->serial_no) && ! $asset->isQuantityTracked() && app(AssetSettings::class)->require_serial_by_default) {
+            if ($asset->status === AssetStatus::Available && (float) $asset->available_quantity > 0) {
+                static::assertActiveWarehouse($asset->warehouse_id);
+            }
+
+            if (! $isQuantityTracked && $asset->isDirty('serial_no') && blank($asset->serial_no) && app(AssetSettings::class)->require_serial_by_default) {
                 throw ValidationException::withMessages([
                     'serial_no' => __('assets::services/asset-custody.serial-required'),
                 ]);
             }
 
-            if ($asset->status === AssetStatus::Held) {
-                app(AssetCustodyService::class)->validateHeldState($asset);
-
-                if (app(AssetSettings::class)->require_expected_return_date && filled($asset->current_employee_id) && blank($asset->expected_return_at)) {
-                    throw ValidationException::withMessages([
-                        'expected_return_at' => __('assets::services/asset-custody.expected-return-required'),
-                    ]);
-                }
-            }
-
-            if ($asset->status !== AssetStatus::Available) {
+            if (! $isQuantityTracked && $asset->status !== AssetStatus::Available) {
                 $asset->warehouse_id = null;
-            }
-
-            if ($asset->status !== AssetStatus::Held) {
-                $asset->current_employee_id = null;
-                $asset->current_site_id = null;
-                $asset->issued_at = null;
-                $asset->expected_return_at = null;
-                $asset->custody_note = null;
+                $asset->available_quantity = 0;
             }
         });
 
         static::deleting(function (self $asset): void {
-            if ($asset->status === AssetStatus::Held) {
+            $hasActiveCustody = AssetCustody::withoutGlobalScopes()
+                ->where('asset_id', $asset->id)
+                ->exists();
+
+            if ($hasActiveCustody || $asset->status === AssetStatus::Held) {
                 throw ValidationException::withMessages([
                     'asset' => __('assets::models/asset.deletion.held'),
+                ]);
+            }
+
+            $hasDraftDocument = CustodyDocumentLine::query()
+                ->where('asset_id', $asset->id)
+                ->whereHas('document', fn ($q) => $q->withoutGlobalScopes()->where('status', 'draft'))
+                ->exists();
+
+            if ($hasDraftDocument) {
+                throw ValidationException::withMessages([
+                    'asset' => __('assets::models/asset.deletion.has-history'),
                 ]);
             }
 
@@ -513,10 +453,16 @@ class Asset extends Model
                     ]);
                 }
 
-                AssetMovement::withoutGlobalScopes()
-                    ->where('asset_id', $asset->id)
-                    ->where('type', MovementType::Registered)
-                    ->delete();
+                AssetMovement::$allowCleanupDelete = true;
+
+                try {
+                    AssetMovement::withoutGlobalScopes()
+                        ->where('asset_id', $asset->id)
+                        ->get()
+                        ->each->delete();
+                } finally {
+                    AssetMovement::$allowCleanupDelete = false;
+                }
 
                 return;
             }
@@ -527,59 +473,52 @@ class Asset extends Model
                 ]);
             }
         });
-
-        static::saved(function (self $asset): void {
-            $asset->allowServiceCostAdjustment = false;
-            $asset->cachedOperationalHistory = null;
-        });
     }
 
-    public static function formatQuantity(mixed $value): string
+    protected static function syncCosts(self $asset, AssetProduct $product, bool $isQuantityTracked): void
     {
-        if ($value === null || $value === '') {
-            return '0';
+        $qty = max(1.0, (float) ($asset->initial_quantity ?? 1));
+
+        if ($asset->isDirty('unit_cost') && filled($asset->unit_cost) && ! $asset->isDirty('cost')) {
+            $asset->cost = $isQuantityTracked
+                ? round((float) $asset->unit_cost * $qty, 4)
+                : (float) $asset->unit_cost;
+
+            return;
         }
 
-        $number = round((float) $value, 4);
+        if ((blank($asset->cost) || (float) $asset->cost === 0.0) && filled($product->cost) && (float) $product->cost > 0) {
+            if (! $asset->exists) {
+                $asset->unit_cost = (float) $product->cost;
+                $asset->cost = $isQuantityTracked
+                    ? round((float) $product->cost * $qty, 4)
+                    : (float) $product->cost;
 
-        if (abs($number - round($number)) < 0.0001) {
-            return (string) (int) round($number);
+                return;
+            }
         }
 
-        return rtrim(rtrim(number_format($number, 4, '.', ''), '0'), '.');
+        if (filled($asset->cost)) {
+            $asset->unit_cost = $isQuantityTracked
+                ? round((float) $asset->cost / $qty, 4)
+                : (float) $asset->cost;
+        }
     }
 
-    public function hasOperationalHistory(bool $fresh = false): bool
+    protected static function assertActiveWarehouse(mixed $warehouseId): void
     {
-        if (! $fresh && $this->cachedOperationalHistory !== null) {
-            return $this->cachedOperationalHistory;
+        if (
+            blank($warehouseId)
+            || ! AssetWarehouse::withoutGlobalScopes()
+                ->whereKey($warehouseId)
+                ->where('is_active', true)
+                ->whereNull('deleted_at')
+                ->exists()
+        ) {
+            throw ValidationException::withMessages([
+                'warehouse_id' => __('assets::services/asset-custody.warehouse-required'),
+            ]);
         }
-
-        if (! $this->exists) {
-            return $this->cachedOperationalHistory = false;
-        }
-
-        if (filled($this->parent_asset_id)) {
-            return $this->cachedOperationalHistory = true;
-        }
-
-        $originalStatus = $this->getOriginal('status') ?? $this->status;
-        $statusEnum = $originalStatus instanceof AssetStatus ? $originalStatus : AssetStatus::tryFrom((string) $originalStatus);
-
-        if ($statusEnum !== null && $statusEnum !== AssetStatus::Available) {
-            return $this->cachedOperationalHistory = true;
-        }
-
-        $hasHistory = AssetMovement::withoutGlobalScopes()
-            ->where('asset_id', $this->id)
-            ->where('type', '!=', MovementType::Registered)
-            ->exists()
-            || static::withoutGlobalScopes()
-                ->withTrashed()
-                ->where('parent_asset_id', $this->id)
-                ->exists();
-
-        return $this->cachedOperationalHistory = $hasHistory;
     }
 
     public function getNameAttribute(): ?string
@@ -602,20 +541,17 @@ class Asset extends Model
         return $this->product?->category?->full_name;
     }
 
-    public function getCurrentHolderNameAttribute(): ?string
+    public function getHeldQuantityAttribute(): float
     {
-        if ($this->status !== AssetStatus::Held) {
-            return null;
+        if (array_key_exists('custodies_sum_quantity', $this->attributes)) {
+            return (float) ($this->attributes['custodies_sum_quantity'] ?? 0);
         }
 
-        $employee = $this->currentEmployee?->name;
-        $site = $this->currentSite?->full_name ?? $this->currentSite?->name;
-
-        if ($employee && $site) {
-            return "{$employee} — {$site}";
+        if ($this->relationLoaded('custodies')) {
+            return (float) $this->custodies->sum('quantity');
         }
 
-        return $employee ?: ($site ?: null);
+        return (float) $this->custodies()->withoutGlobalScopes()->sum('quantity');
     }
 
     public function getModelTitle(): string
@@ -626,10 +562,8 @@ class Asset extends Model
     public function companyConsistentFields(): array
     {
         return [
-            'product_id'          => AssetProduct::class,
-            'warehouse_id'        => AssetWarehouse::class,
-            'current_employee_id' => Employee::class,
-            'current_site_id'     => AssetSite::class,
+            'product_id'   => AssetProduct::class,
+            'warehouse_id' => AssetWarehouse::class,
         ];
     }
 
@@ -643,29 +577,14 @@ class Asset extends Model
         return $this->belongsTo(AssetProduct::class, 'product_id')->withTrashed();
     }
 
-    public function parentAsset(): BelongsTo
-    {
-        return $this->belongsTo(self::class, 'parent_asset_id')->withTrashed();
-    }
-
-    public function childAssets(): HasMany
-    {
-        return $this->hasMany(self::class, 'parent_asset_id');
-    }
-
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(AssetWarehouse::class, 'warehouse_id')->withTrashed();
     }
 
-    public function currentEmployee(): BelongsTo
+    public function custodies(): HasMany
     {
-        return $this->belongsTo(Employee::class, 'current_employee_id')->withTrashed();
-    }
-
-    public function currentSite(): BelongsTo
-    {
-        return $this->belongsTo(AssetSite::class, 'current_site_id')->withTrashed();
+        return $this->hasMany(AssetCustody::class, 'asset_id');
     }
 
     public function movements(): HasMany

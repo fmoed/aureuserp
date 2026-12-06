@@ -45,10 +45,10 @@ class WarehouseAssetsRelationManager extends RelationManager
         $owner = $this->getOwnerRecord();
 
         return $table
-            ->extraAttributes(['class' => 'fi-ta-sticky-scroll'])
             ->modifyQueryUsing(fn (Builder $query) => $query
                 ->where('status', AssetStatus::Available)
-                ->with(['product.category', 'warehouse.custodian', 'currentEmployee', 'currentSite.defaultCustodian']))
+                ->where('available_quantity', '>', 0)
+                ->with(['product.category', 'warehouse.custodian']))
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)
             ->paginationPageOptions([10, 25, 50, 100])
@@ -85,9 +85,9 @@ class WarehouseAssetsRelationManager extends RelationManager
                     ->searchable()
                     ->placeholder('—'),
 
-                TextColumn::make('quantity')
+                TextColumn::make('available_quantity')
                     ->label(__('assets::filament/resources/asset.table.columns.quantity'))
-                    ->numeric(decimalPlaces: 0)
+                    ->formatStateUsing(fn ($state): string => Asset::formatQuantity($state))
                     ->sortable(),
 
                 TextColumn::make('condition')
@@ -113,7 +113,7 @@ class WarehouseAssetsRelationManager extends RelationManager
                 IssueAssetAction::make(),
             ])
             ->toolbarActions([
-                AssetExporter::configureExportAction(ExportAction::make()
+                ExportAction::make()
                     ->label(__('assets::filament/resources/asset.table.toolbar-actions.export.label'))
                     ->icon('heroicon-o-arrow-up-tray')
                     ->exporter(AssetExporter::class)
@@ -123,7 +123,7 @@ class WarehouseAssetsRelationManager extends RelationManager
                     ->options(['context' => $owner instanceof AssetWarehouse ? $owner->name : null])
                     ->modifyQueryUsing(fn (Builder $query, array $options): Builder => AssetExporter::applyExportOptions($query, $options))
                     ->visible(fn (): bool => AssetResource::canViewAny())
-                    ->authorize(fn (): bool => AssetResource::canViewAny())),
+                    ->authorize(fn (): bool => AssetResource::canViewAny()),
             ]);
     }
 }

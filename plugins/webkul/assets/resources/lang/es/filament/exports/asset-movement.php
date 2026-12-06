@@ -3,7 +3,7 @@
 return [
     'columns' => [
         'occurred-at'        => 'Fecha y hora',
-        'asset-tag'          => 'Código del Activo',
+        'asset-tag'          => 'Etiqueta del activo',
         'product'            => 'Producto',
         'model'              => 'Modelo',
         'category'           => 'Categoría',

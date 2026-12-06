@@ -137,10 +137,8 @@ it('allows archiving an employee once custody is returned', function () {
     $employee = Employee::factory()->create(['user_id' => User::factory(), 'is_active' => true]);
     $asset = Asset::factory()->heldByEmployee($employee)->create();
 
-    $asset->update([
-        'status'              => AssetStatus::Available,
-        'warehouse_id'        => AssetWarehouse::factory()->company($asset->company)->create()->id,
-        'current_employee_id' => null,
+    app(AssetCustodyService::class)->return($asset, [
+        'warehouse_id' => AssetWarehouse::factory()->company($asset->company)->create()->id,
     ]);
 
     $employee->delete();
@@ -156,10 +154,8 @@ it('blocks deactivating a site with open custody and allows it once returned', f
     expect(fn () => $site->update(['is_active' => false]))->toThrow(ValidationException::class)
         ->and($site->fresh()->is_active)->toBeTrue();
 
-    $asset->update([
-        'status'          => AssetStatus::Available,
-        'warehouse_id'    => AssetWarehouse::factory()->company($site->company)->create()->id,
-        'current_site_id' => null,
+    app(AssetCustodyService::class)->return($asset, [
+        'warehouse_id' => AssetWarehouse::factory()->company($site->company)->create()->id,
     ]);
 
     $site->update(['is_active' => false]);
@@ -175,10 +171,8 @@ it('blocks deleting sites referenced by active assets, allows archiving when emp
     expect(fn () => $site->delete())->toThrow(ValidationException::class)
         ->and(fn () => $site->forceDelete())->toThrow(ValidationException::class);
 
-    $asset->update([
-        'status'          => AssetStatus::Available,
-        'warehouse_id'    => AssetWarehouse::factory()->company($site->company)->create()->id,
-        'current_site_id' => null,
+    app(AssetCustodyService::class)->return($asset, [
+        'warehouse_id' => AssetWarehouse::factory()->company($site->company)->create()->id,
     ]);
 
     $site = $site->fresh();
@@ -283,11 +277,13 @@ it('rejects using soft-deleted warehouses, sites, or products for asset operatio
     expect(fn () => Asset::factory()->company($company)->create(['warehouse_id' => $warehouse->id]))
         ->toThrow(ValidationException::class);
 
-    expect(fn () => Asset::factory()->company($company)->create([
-        'status'              => AssetStatus::Held,
-        'current_site_id'     => $site->id,
-        'current_employee_id' => null,
-        'warehouse_id'        => null,
+    $activeProduct = AssetProduct::factory()->create(['company_id' => $company->id, 'is_active' => true]);
+
+    expect(fn () => app(AssetCustodyService::class)->register([
+        'company_id'        => $company->id,
+        'product_id'        => $activeProduct->id,
+        'initial_placement' => 'site_asset',
+        'site_id'           => $site->id,
     ]))->toThrow(ValidationException::class);
 
     expect(fn () => Asset::factory()->company($company)->create(['product_id' => $product->id]))
@@ -320,21 +316,21 @@ it('blocks deactivating a root site if any site in its subtree has open custody'
 it('blocks changing usage_type on root site from AssetLocation to CustodyZone if any site in subtree holds fixed assets', function () {
     $parent = AssetSite::factory()->assetLocation()->create();
     $child = AssetSite::factory()->withParent($parent)->create();
+    $product = AssetProduct::factory()->company($parent->company)->create();
+    $service = app(AssetCustodyService::class);
 
-    $fixedAsset = Asset::factory()->company($parent->company)->create([
-        'status'              => AssetStatus::Held,
-        'current_site_id'     => $child->id,
-        'current_employee_id' => null,
-        'warehouse_id'        => null,
+    $fixedAsset = $service->register([
+        'company_id'        => $parent->company_id,
+        'product_id'        => $product->id,
+        'initial_placement' => 'site_asset',
+        'site_id'           => $child->id,
     ]);
 
     expect(fn () => $parent->update(['usage_type' => AssetSiteUsage::CustodyZone]))
         ->toThrow(ValidationException::class);
 
-    $fixedAsset->update([
-        'status'          => AssetStatus::Available,
-        'warehouse_id'    => AssetWarehouse::factory()->company($parent->company)->create()->id,
-        'current_site_id' => null,
+    $service->return($fixedAsset, [
+        'warehouse_id' => AssetWarehouse::factory()->company($parent->company)->create()->id,
     ]);
 
     $parent->update(['usage_type' => AssetSiteUsage::CustodyZone]);
@@ -353,11 +349,8 @@ it('blocks changing usage_type on root site from CustodyZone to AssetLocation if
     expect(fn () => $parent->update(['usage_type' => AssetSiteUsage::AssetLocation]))
         ->toThrow(ValidationException::class);
 
-    $custodyAsset->update([
-        'status'              => AssetStatus::Available,
-        'warehouse_id'        => AssetWarehouse::factory()->company($parent->company)->create()->id,
-        'current_site_id'     => null,
-        'current_employee_id' => null,
+    app(AssetCustodyService::class)->return($custodyAsset, [
+        'warehouse_id' => AssetWarehouse::factory()->company($parent->company)->create()->id,
     ]);
 
     $parent->update(['usage_type' => AssetSiteUsage::AssetLocation]);
@@ -396,19 +389,9 @@ it('blocks force deleting an employee with historical asset movements while allo
     $warehouse = AssetWarehouse::factory()->company($company)->create();
     $asset = Asset::factory()->company($company)->heldByEmployee($employee)->create();
 
-    $asset->update([
-        'status'              => AssetStatus::Available,
-        'warehouse_id'        => $warehouse->id,
-        'current_employee_id' => null,
-    ]);
-
-    AssetMovement::factory()->create([
-        'company_id'       => $company->id,
-        'asset_id'         => $asset->id,
-        'type'             => MovementType::Returned,
-        'from_employee_id' => $employee->id,
-        'to_warehouse_id'  => $warehouse->id,
-        'condition'        => AssetCondition::Good,
+    app(AssetCustodyService::class)->return($asset, [
+        'warehouse_id' => $warehouse->id,
+        'condition_in' => AssetCondition::Good,
     ]);
 
     $employee->delete();

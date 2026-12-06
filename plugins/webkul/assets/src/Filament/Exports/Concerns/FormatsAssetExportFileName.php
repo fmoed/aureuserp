@@ -4,53 +4,20 @@ namespace Webkul\Asset\Filament\Exports\Concerns;
 
 use BackedEnum;
 use DateTimeInterface;
-use Filament\Actions\ExportAction;
-use Filament\Actions\ExportBulkAction;
 use Filament\Actions\Exports\Models\Export;
-use Filament\Schemas\Components\Fieldset;
-use Filament\Schemas\Schema;
+use Filament\Tables\Contracts\HasTable;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
-use ReflectionProperty;
 
 trait FormatsAssetExportFileName
 {
-    /**
-     * Reorders the native ExportAction modal schema so exporter filter options
-     * render above Filament's columnMap Fieldset. Keeps the Fieldset instance
-     * built by Filament untouched.
-     */
-    public static function configureExportAction(ExportAction|ExportBulkAction $action): ExportAction|ExportBulkAction
-    {
-        if (blank($action->getExporter()::getOptionsFormComponents())) {
-            return $action;
-        }
-
-        $baseSchema = (new ReflectionProperty($action, 'schema'))->getValue($action);
-
-        return $action
-            ->model(fn (ExportAction|ExportBulkAction $action): string => $action->getExporter()::getModel())
-            ->schema(function (Schema $schema) use ($action, $baseSchema): array {
-                $components = (array) $action->evaluate($baseSchema, ['schema' => $schema, 'action' => $action]);
-
-                return [
-                    ...array_values(array_filter($components, fn ($component): bool => ! $component instanceof Fieldset)),
-                    ...array_values(array_filter($components, fn ($component): bool => $component instanceof Fieldset)),
-                ];
-            });
-    }
-
     /**
      * Reads active multi/single select table filter values from the Livewire table component.
      *
      * @return array<int, int|string>
      */
-    protected static function tableFilterValues(mixed $livewire, string $filterName): array
+    protected static function tableFilterValues(HasTable $livewire, string $filterName): array
     {
-        if (! method_exists($livewire, 'getTableFilterState')) {
-            return [];
-        }
-
         $state = $livewire->getTableFilterState($filterName);
 
         if (! is_array($state)) {
@@ -63,12 +30,8 @@ trait FormatsAssetExportFileName
     /**
      * Reads a single scalar key from an active table filter on the Livewire table component.
      */
-    protected static function tableFilterScalar(mixed $livewire, string $filterName, string $key): mixed
+    protected static function tableFilterScalar(HasTable $livewire, string $filterName, string $key): mixed
     {
-        if (! method_exists($livewire, 'getTableFilterState')) {
-            return null;
-        }
-
         $state = $livewire->getTableFilterState($filterName);
 
         if (! is_array($state)) {

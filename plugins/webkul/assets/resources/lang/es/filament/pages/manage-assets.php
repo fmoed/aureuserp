@@ -1,13 +1,11 @@
 <?php
 
 return [
-    'title' => 'Configuración de activos',
-
+    'title'      => 'Configuración de activos',
     'navigation' => [
         'title' => 'Activos y etiquetado',
         'group' => 'Activos',
     ],
-
     'form' => [
         'sections' => [
             'general' => [
@@ -53,6 +51,10 @@ return [
             'require-attachments-on-termination'      => 'Requerir adjuntos al dar de baja',
             'restrict-termination-to-managers'        => 'Restringir bajas a gerentes',
             'termination-approval-cost-threshold'     => 'Umbral de costo para aprobación de baja',
+            'capitalization-threshold'                => 'Umbral de capitalización',
+            'custody-document-prefix'                 => 'Custody Document Prefix',
+            'custody-document-padding'                => 'Custody Document Number Padding',
+            'custody-receipt-terms'                   => 'Printed Custody Receipt Terms',
         ],
         'helpers' => [
             'tag-prefix'                              => 'Prefijo utilizado al generar automáticamente etiquetas de activos (ej. AST-).',
@@ -79,9 +81,9 @@ return [
             'require-attachments-on-termination'      => 'Exigir documentación oficial al dar de baja o marcar un activo como perdido.',
             'restrict-termination-to-managers'        => 'Requerir permisos de gerente (Grupo o Global) para dar de baja o marcar como perdido.',
             'termination-approval-cost-threshold'     => 'Los activos con costo inferior a este umbral pueden darse de baja sin aprobación del gerente. Dejar vacío para todos los montos.',
+            'capitalization-threshold'                => 'Costo mínimo de adquisición para clasificar automáticamente los activos duraderos como activos fijos capitalizados. Dejar vacío para desactivar.',
         ],
     ],
-
     'warnings' => [
         'site-assets-held' => 'No se pueden desactivar los activos de sitio mientras haya activos asignados a sitios fijos.',
     ],

@@ -121,7 +121,7 @@ return [
         'site-assets' => [
             'title'   => 'Contenu du site',
             'columns' => [
-                'asset-tag'          => 'Code d\'actif',
+                'asset-tag'          => 'Étiquette d\'actif',
                 'asset-name'         => 'Actif',
                 'category'           => 'Catégorie',
                 'current-site'       => 'Emplacement / Sous-site',

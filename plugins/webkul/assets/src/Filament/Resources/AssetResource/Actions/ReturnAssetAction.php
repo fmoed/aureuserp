@@ -10,7 +10,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
-use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\ValidationException;
 use Webkul\Asset\Enums\AssetCondition;
 use Webkul\Asset\Enums\AssetStatus;
@@ -18,6 +18,8 @@ use Webkul\Asset\Filament\Resources\AssetResource\Actions\Concerns\HasCustodyHol
 use Webkul\Asset\Filament\Resources\AssetWarehouseResource;
 use Webkul\Asset\Filament\Resources\AssetWarehouseResource\Schemas\AssetWarehouseForm;
 use Webkul\Asset\Models\Asset;
+use Webkul\Asset\Models\AssetCustody;
+use Webkul\Asset\Models\AssetWarehouse;
 use Webkul\Asset\Services\AssetCustodyService;
 use Webkul\Asset\Settings\AssetSettings;
 
@@ -31,29 +33,44 @@ class ReturnAssetAction
             ->label(__('assets::filament/resources/asset.actions.return.label'))
             ->icon('heroicon-o-arrow-left-circle')
             ->color('gray')
-            ->visible(fn (Asset $record): bool => ! $record->trashed()
-                && $record->status === AssetStatus::Held
-                && (bool) auth()->user()?->can('return', $record))
-            ->authorize(fn (Asset $record): bool => (bool) auth()->user()?->can('return', $record))
+            ->visible(function (Model $record): bool {
+                if ($record instanceof AssetCustody) {
+                    return (bool) auth()->user()?->can('manage', $record);
+                }
+
+                if ($record instanceof Asset) {
+                    return ! $record->trashed()
+                        && ! $record->isQuantityTracked()
+                        && $record->status === AssetStatus::Held
+                        && (bool) auth()->user()?->can('return', $record);
+                }
+
+                return false;
+            })
+            ->authorize(function (Model $record): bool {
+                if ($record instanceof AssetCustody) {
+                    return (bool) auth()->user()?->can('manage', $record);
+                }
+
+                return $record instanceof Asset && (bool) auth()->user()?->can('return', $record);
+            })
             ->modalHeading(__('assets::filament/resources/asset.actions.return.modal.heading'))
             ->modalDescription(__('assets::filament/resources/asset.actions.return.modal.description'))
             ->modalSubmitActionLabel(__('assets::filament/resources/asset.actions.return.modal.submit'))
             ->schema([
                 TextInput::make('quantity')
-                    ->label(__('assets::filament/resources/asset.actions.return.fields.quantity'))
-                    ->helperText(__('assets::filament/resources/asset.actions.return.fields.quantity-help'))
+                    ->label(__('assets::filament/resources/asset.actions.issue.fields.quantity'))
                     ->numeric()
-                    ->integer()
-                    ->minValue(1)
-                    ->maxValue(fn (Asset $record): float => (float) $record->quantity)
-                    ->default(fn (Asset $record): int => max(1, (int) $record->quantity))
-                    ->visible(fn (Asset $record): bool => $record->isQuantityTrackedAsset() && (float) $record->quantity > 1)
-                    ->required(fn (Asset $record): bool => $record->isQuantityTrackedAsset() && (float) $record->quantity > 1),
+                    ->default(fn (Model $record): float => $record instanceof AssetCustody ? (float) $record->quantity : 1.0)
+                    ->minValue(0.01)
+                    ->maxValue(fn (Model $record): float => $record instanceof AssetCustody ? (float) $record->quantity : 1.0)
+                    ->visible(fn (Model $record): bool => $record instanceof AssetCustody && (bool) $record->asset?->isQuantityTracked())
+                    ->required(fn (Model $record): bool => $record instanceof AssetCustody && (bool) $record->asset?->isQuantityTracked()),
 
                 Select::make('condition_in')
                     ->label(__('assets::filament/resources/asset.actions.return.fields.condition-in'))
                     ->options(AssetCondition::class)
-                    ->default(fn (Asset $record): mixed => $record->condition)
+                    ->default(fn (Model $record): mixed => $record->condition)
                     ->required()
                     ->live(),
 
@@ -64,16 +81,21 @@ class ReturnAssetAction
 
                 Select::make('warehouse_id')
                     ->label(__('assets::filament/resources/asset.actions.return.fields.warehouse'))
-                    ->relationship(
-                        'warehouse',
-                        'name',
-                        modifyQueryUsing: fn (Builder $query, Asset $record) => $query->where('company_id', $record->company_id)->where('is_active', true),
-                    )
-                    ->default(fn (Asset $record): ?int => Asset::resolveDefaultWarehouseId($record->company_id))
+                    ->options(fn (Model $record): array => static::warehouseOptions((int) $record->company_id))
+                    ->default(function (Model $record): ?int {
+                        if ($record instanceof AssetCustody && filled($record->asset?->warehouse_id)) {
+                            return (int) $record->asset->warehouse_id;
+                        }
+
+                        return Asset::resolveDefaultWarehouseId((int) $record->company_id);
+                    })
                     ->searchable()
-                    ->preload()
                     ->required()
                     ->createOptionForm(fn (Schema $schema): Schema => AssetWarehouseForm::configure($schema))
+                    ->createOptionUsing(fn (array $data, Model $record): int => AssetWarehouse::query()->create([
+                        ...$data,
+                        'company_id' => $data['company_id'] ?? $record->company_id,
+                    ])->id)
                     ->createOptionAction(fn (Action $action) => $action
                         ->visible(fn (): bool => AssetWarehouseResource::canCreate())
                         ->authorize(fn (): bool => AssetWarehouseResource::canCreate())),
@@ -104,8 +126,9 @@ class ReturnAssetAction
                             && in_array($val, [AssetCondition::Poor->value, AssetCondition::Damaged->value], true);
                     }),
             ])
-            ->action(function (Asset $record, array $data, Action $action): void {
+            ->action(function (Model $record, array $data, Action $action): void {
                 try {
+                    /** @var Asset|AssetCustody $record */
                     app(AssetCustodyService::class)->return($record, $data);
                 } catch (ValidationException $e) {
                     Notification::make()
