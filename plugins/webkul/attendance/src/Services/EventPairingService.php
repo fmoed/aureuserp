@@ -8,11 +8,14 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Webkul\Attendance\Enums\BreakPolicy;
 use Webkul\Attendance\Enums\PairingMode;
+use Webkul\Attendance\Enums\ShiftType;
 use Webkul\Attendance\Models\Attendance;
 use Webkul\Attendance\Models\AttendanceEvent;
 use Webkul\Attendance\Settings\AttendanceSettings;
 use Webkul\Employee\Models\Employee;
+use Webkul\Support\Models\Calendar;
 use Webkul\Support\Models\Scopes\CompanyScope;
 
 /**
@@ -212,6 +215,7 @@ class EventPairingService
                 $breakAllowance = max(0, (int) ($calendar?->break_duration_minutes ?? 60));
                 $longExplicitBreak = $currentIsAnchored
                     && $mode === PairingMode::FirstInLastOut
+                    && $calendar?->break_policy === BreakPolicy::PunchBased
                     && $current['closed_by_explicit_out']
                     && $direction === AttendanceEvent::DIRECTION_IN
                     && $current['check_out'] !== null
@@ -262,8 +266,8 @@ class EventPairingService
             $sessions[] = $current;
         }
 
-        return array_map(function (array $session): array {
-            $session['break_minutes'] = $this->sessionBreakMinutes($session);
+        return array_map(function (array $session) use ($calendar): array {
+            $session['break_minutes'] = $this->sessionBreakMinutes($session, $calendar);
 
             unset($session['punches'], $session['closed_by_explicit_out'], $session['window_close'], $session['period_id']);
 
@@ -278,8 +282,16 @@ class EventPairingService
      *
      * @param  array{punches: list<Carbon>, events: list<AttendanceEvent>}  $session
      */
-    protected function sessionBreakMinutes(array $session): int
+    protected function sessionBreakMinutes(array $session, ?Calendar $calendar): int
     {
+        if (
+            ($calendar?->pairing_mode ?? PairingMode::FirstInLastOut) === PairingMode::FirstInLastOut
+            && $calendar?->shift_type !== ShiftType::Split
+            && $calendar?->break_policy !== BreakPolicy::PunchBased
+        ) {
+            return 0;
+        }
+
         $punches = $session['punches'];
         $events = $session['events'];
 

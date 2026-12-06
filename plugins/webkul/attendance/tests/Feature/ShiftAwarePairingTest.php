@@ -3,6 +3,7 @@
 require_once __DIR__.'/../../../support/tests/Helpers/TestBootstrapHelper.php';
 
 use Illuminate\Support\Facades\DB;
+use Webkul\Attendance\Enums\BreakPolicy;
 use Webkul\Attendance\Enums\PairingMode;
 use Webkul\Attendance\Models\Attendance;
 use Webkul\Attendance\Models\AttendanceEvent;
@@ -103,7 +104,7 @@ it('keeps an orphan out punch separate from the next day check-in', function () 
 });
 
 it('keeps a night shift with break punches on one logical workday', function () {
-    $calendar = pairingCalendar('22:00', '04:00');
+    $calendar = pairingCalendar('22:00', '04:00', ['break_policy' => BreakPolicy::PunchBased]);
     $employee = pairingEmployee($calendar);
 
     pushPunch($employee, '2026-10-05 22:00:00', AttendanceEvent::DIRECTION_IN);
@@ -181,4 +182,32 @@ it('preserves check-out and avoids turning work hours into break when three IN p
     expect($row->check_in->format('H:i:s'))->toBe('07:16:43')
         ->and($row->check_out?->format('H:i:s'))->toBe('12:44:44')
         ->and($row->break_minutes)->toBe(0);
+});
+
+it('ignores middle punches for first-in-last-out shifts without punch-based breaks', function () {
+    $calendar = pairingCalendar('09:00', '17:00', ['break_policy' => BreakPolicy::AutoDeduct]);
+    $employee = pairingEmployee($calendar);
+
+    pushPunch($employee, '2026-11-02 09:00:00', AttendanceEvent::DIRECTION_IN);
+    pushPunch($employee, '2026-11-02 11:00:00', AttendanceEvent::DIRECTION_OUT);
+    pushPunch($employee, '2026-11-02 13:24:00', AttendanceEvent::DIRECTION_IN);
+    pushPunch($employee, '2026-11-02 17:00:00', AttendanceEvent::DIRECTION_OUT);
+
+    app(EventPairingService::class)->rebuild($employee, 'biometric-attendance');
+
+    expect(Attendance::query()->where('employee_id', $employee->id)->sole()->break_minutes)->toBe(0);
+});
+
+it('keeps middle punch breaks for punch-based and every-pair schedules', function () {
+    $calendar = pairingCalendar('09:00', '17:00', ['break_policy' => BreakPolicy::PunchBased]);
+    $employee = pairingEmployee($calendar);
+
+    pushPunch($employee, '2026-11-02 09:00:00', AttendanceEvent::DIRECTION_IN);
+    pushPunch($employee, '2026-11-02 12:00:00', AttendanceEvent::DIRECTION_OUT);
+    pushPunch($employee, '2026-11-02 13:00:00', AttendanceEvent::DIRECTION_IN);
+    pushPunch($employee, '2026-11-02 17:00:00', AttendanceEvent::DIRECTION_OUT);
+
+    app(EventPairingService::class)->rebuild($employee, 'biometric-attendance');
+
+    expect(Attendance::query()->where('employee_id', $employee->id)->sole()->break_minutes)->toBe(60);
 });
