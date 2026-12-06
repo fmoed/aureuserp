@@ -8,6 +8,7 @@ use Webkul\PluginManager\Console\Commands\InstallCommand;
 use Webkul\PluginManager\Console\Commands\UninstallCommand;
 use Webkul\PluginManager\Package;
 use Webkul\PluginManager\PackageServiceProvider;
+use Webkul\TimeOff\Console\Commands\RecalculateLeaveDurationsCommand;
 use Webkul\TimeOff\Models\Leave;
 use Webkul\TimeOff\Models\LeaveAllocation;
 
@@ -21,6 +22,7 @@ class TimeOffServiceProvider extends PackageServiceProvider
     {
         $package->name(static::$name)
             ->hasTranslations()
+            ->hasViews()
             ->hasMigrations([
                 '2025_01_17_080711_create_time_off_leave_types_table',
                 '2025_01_17_080712_create_time_off_leaves_table',
@@ -37,6 +39,13 @@ class TimeOffServiceProvider extends PackageServiceProvider
                 'employees',
             ])
             ->runsMigrations()
+            ->hasCommands([
+                RecalculateLeaveDurationsCommand::class,
+            ])
+            ->hasSettings([
+                '2026_12_04_000001_create_time_off_settings',
+            ])
+            ->runsSettings()
             ->hasSeeder('Webkul\\TimeOff\\Database\\Seeders\\DatabaseSeeder')
             ->hasInstallCommand(function (InstallCommand $command) {
                 $command

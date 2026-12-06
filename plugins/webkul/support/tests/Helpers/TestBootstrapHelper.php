@@ -19,6 +19,7 @@ class TestBootstrapHelper
     private static array $bootedPluginProviders = [];
 
     private static array $pluginTables = [
+        'employees'     => 'employees_employees',
         'projects'      => 'projects_projects',
         'sales'         => 'sales_orders',
         'purchases'     => 'purchases_orders',

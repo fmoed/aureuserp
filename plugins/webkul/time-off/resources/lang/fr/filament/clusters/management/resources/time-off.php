@@ -58,7 +58,8 @@ return [
         ],
 
         'actions' => [
-            'approve' => [
+            'unauthorized' => 'Non autorisé',
+            'approve'      => [
                 'title' => [
                     'validate' => 'Valider',
                     'approve'  => 'Approuver',

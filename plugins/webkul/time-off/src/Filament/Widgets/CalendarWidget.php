@@ -26,6 +26,7 @@ use Webkul\TimeOff\Enums\State;
 use Webkul\TimeOff\Filament\Actions\HolidayAction;
 use Webkul\TimeOff\Filament\Clusters\MyTime\Resources\MyTimeOffResource;
 use Webkul\TimeOff\Models\Leave;
+use Webkul\TimeOff\Services\LeaveDurationCalculator;
 use Webkul\TimeOff\Traits\TimeOffHelper;
 
 class CalendarWidget extends FullCalendarWidget
@@ -65,6 +66,14 @@ class CalendarWidget extends FullCalendarWidget
 
     public function config(): array
     {
+        $calculator = app(LeaveDurationCalculator::class);
+        $calendar = $calculator->calendarFor(Auth::user()?->employee);
+        $workdays = $calculator->workdaysFor($calendar);
+        if ($workdays === []) {
+            $workdays = [1, 2, 3, 4, 5];
+        }
+        $weekends = array_values(array_diff(range(0, 6), $workdays));
+
         return [
             'initialView'      => 'dayGridMonth',
             'headerToolbar'    => [
@@ -93,12 +102,12 @@ class CalendarWidget extends FullCalendarWidget
                 'weekday' => 'short',
             ],
             'businessHours'    => [
-                'daysOfWeek' => [1, 2, 3, 4, 5],
+                'daysOfWeek' => $workdays,
                 'startTime'  => '09:00',
                 'endTime'    => '17:00',
             ],
             'dayCellClassNames' => 'function(info) {
-                var isWeekend = info.date.getDay() === 0 || info.date.getDay() === 6;
+                var isWeekend = '.json_encode($weekends).'.includes(info.date.getDay());
                 var isToday = info.date.toDateString() === new Date().toDateString();
                 var classes = [];
 
@@ -327,7 +336,7 @@ class CalendarWidget extends FullCalendarWidget
                             $startDate = Carbon::parse($record->request_date_from);
                             $endDate = $record->request_date_to ? Carbon::parse($record->request_date_to) : $startDate;
 
-                            $businessDays = $this->calculateBusinessDays($startDate, $endDate);
+                            $businessDays = $this->calculateBusinessDays($startDate, $endDate, $record->employee, $record->holidayStatus);
                             $totalDays = $this->calculateTotalDays($startDate, $endDate);
                             $weekendDays = $totalDays - $businessDays;
 
@@ -373,7 +382,7 @@ class CalendarWidget extends FullCalendarWidget
                 $startDate = Carbon::parse($leave->request_date_from);
                 $endDate = $leave->request_date_to ? Carbon::parse($leave->request_date_to) : $startDate;
 
-                $businessDays = $this->calculateBusinessDays($startDate, $endDate);
+                $businessDays = $this->calculateBusinessDays($startDate, $endDate, $leave->employee, $leave->holidayStatus);
                 $totalDays = $this->calculateTotalDays($startDate, $endDate);
                 $weekendDays = $totalDays - $businessDays;
 
