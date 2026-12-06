@@ -44,7 +44,7 @@ class LeavePolicy
             return false;
         }
 
-        return $this->hasAccess($user, $leave, 'employee');
+        return $this->hasLeaveAccess($user, $leave);
     }
 
     /**
@@ -56,7 +56,27 @@ class LeavePolicy
             return false;
         }
 
-        return $this->hasAccess($user, $leave, 'employee');
+        return $this->hasLeaveAccess($user, $leave);
+    }
+
+    /**
+     * Resolve leave ownership against a User model, falling back to employee->user for legacy rows without user_id.
+     */
+    protected function hasLeaveAccess(User $user, Leave $leave): bool
+    {
+        if ($this->hasGlobalAccess($user)) {
+            return true;
+        }
+
+        if ($leave->user_id !== null) {
+            return $this->hasAccess($user, $leave, 'user');
+        }
+
+        if ($leave->employee?->user_id !== null) {
+            return $this->hasAccess($user, $leave->employee, 'user');
+        }
+
+        return false;
     }
 
     /**
