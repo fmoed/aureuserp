@@ -63,6 +63,14 @@ return [
             'estimated'             => 'Estimado',
         ],
 
+        'leave-conflicts' => [
+            'worked'        => 'Asistencia registrada en día de permiso: :dates',
+            'holiday'       => 'Feriado público durante el permiso: :dates',
+            'weekend'       => 'Fin de semana durante el permiso: :dates',
+            'future'        => 'Permiso aprobado futuro: :dates',
+            'recorded-diff' => 'Los días registrados (:recorded) difieren de los días en asistencia (:grid)',
+        ],
+
         'empty' => 'Sin días laborables en este rango. Los empleados sin horario no aparecen.',
 
         'view' => [

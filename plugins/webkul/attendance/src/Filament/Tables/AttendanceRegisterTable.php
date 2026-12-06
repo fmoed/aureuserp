@@ -182,15 +182,29 @@ class AttendanceRegisterTable
                 });
             }
 
-            if ($total === 'remaining_leave') {
-                $column->tooltip(function (Employee $record) use ($grid): ?string {
-                    $parts = array_map(
-                        fn (array $b): string => $b['name'].': '.self::formatCount($b['remaining']).' / '.self::formatCount($b['allocated']),
-                        (array) ($grid[$record->getKey()]['totals']['leave_balances'] ?? []),
-                    );
+            if ($total === 'on_leave') {
+                $conflictsFor = fn (Employee $record): ?string => collect((array) ($grid[$record->getKey()]['totals']['leave_by_type'] ?? []))
+                    ->map(fn (array $entry): ?string => self::formatLeaveConflicts($entry['conflicts'] ?? []))
+                    ->filter()
+                    ->implode(' · ') ?: null;
 
-                    return $parts !== [] ? implode(' · ', $parts) : null;
-                });
+                $column
+                    ->icon(fn (Employee $record): ?string => $conflictsFor($record) !== null ? 'heroicon-m-exclamation-triangle' : null)
+                    ->color(fn (Employee $record): ?string => $conflictsFor($record) !== null ? 'warning' : null)
+                    ->tooltip($conflictsFor);
+            }
+
+            if ($total === 'remaining_leave') {
+                $column
+                    ->color(fn (mixed $state): ?string => (float) $state < 0 ? 'danger' : null)
+                    ->tooltip(function (Employee $record) use ($grid): ?string {
+                        $parts = array_map(
+                            fn (array $b): string => $b['name'].': '.self::formatCount($b['remaining']).' / '.self::formatCount($b['allocated']),
+                            (array) ($grid[$record->getKey()]['totals']['leave_balances'] ?? []),
+                        );
+
+                        return $parts !== [] ? implode(' · ', $parts) : null;
+                    });
             }
 
             $columns[] = $column;
@@ -299,24 +313,33 @@ class AttendanceRegisterTable
                 ->toggleable(isToggledHiddenByDefault: true);
         }
 
+        $decorateConflicts = fn (TextColumn $column, int $typeId): TextColumn => $column
+            ->icon(fn (Employee $record): ?string => ! empty($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['conflicts']) ? 'heroicon-m-exclamation-triangle' : null)
+            ->color(fn (Employee $record): ?string => ! empty($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['conflicts']) ? 'warning' : null)
+            ->tooltip(fn (Employee $record): ?string => self::formatLeaveConflicts($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['conflicts'] ?? []));
+
         foreach (AttendanceOverviewService::activeLeaveTypes() as $leaveType) {
             $typeId = $leaveType['id'];
 
             if (! empty($leaveType['requires_allocation'])) {
                 $columns[] = ColumnGroup::make($leaveType['name'], [
-                    TextColumn::make('totals.leave_type.'.$typeId.'.taken')
-                        ->label(__('attendance::filament/pages/overview.table.columns.leave-taken'))
-                        ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['taken'] ?? 0))
-                        ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
-                        ->size(TextSize::Small)
-                        ->alignCenter()
-                        ->width('65px')
-                        ->toggleable(isToggledHiddenByDefault: true),
+                    $decorateConflicts(
+                        TextColumn::make('totals.leave_type.'.$typeId.'.taken')
+                            ->label(__('attendance::filament/pages/overview.table.columns.leave-taken'))
+                            ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['taken'] ?? 0))
+                            ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
+                            ->size(TextSize::Small)
+                            ->alignCenter()
+                            ->width('65px')
+                            ->toggleable(isToggledHiddenByDefault: true),
+                        $typeId,
+                    ),
 
                     TextColumn::make('totals.leave_type.'.$typeId.'.remaining')
                         ->label(__('attendance::filament/pages/overview.table.columns.leave-remaining'))
                         ->state(fn (Employee $record): int|float|null => $grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['remaining'] ?? null)
                         ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
+                        ->color(fn (mixed $state): ?string => $state !== null && (float) $state < 0 ? 'danger' : null)
                         ->placeholder('—')
                         ->tooltip(function (Employee $record) use ($grid, $typeId): ?string {
                             $entry = $grid[$record->getKey()]['totals']['leave_by_type'][$typeId] ?? null;
@@ -337,14 +360,17 @@ class AttendanceRegisterTable
                 continue;
             }
 
-            $columns[] = TextColumn::make('totals.leave_type.'.$typeId)
-                ->label($leaveType['name'])
-                ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['taken'] ?? 0))
-                ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
-                ->size(TextSize::Small)
-                ->alignCenter()
-                ->width('90px')
-                ->toggleable(isToggledHiddenByDefault: true);
+            $columns[] = $decorateConflicts(
+                TextColumn::make('totals.leave_type.'.$typeId)
+                    ->label($leaveType['name'])
+                    ->state(fn (Employee $record): float => (float) ($grid[$record->getKey()]['totals']['leave_by_type'][$typeId]['taken'] ?? 0))
+                    ->formatStateUsing(fn (mixed $state): string => self::formatCount($state))
+                    ->size(TextSize::Small)
+                    ->alignCenter()
+                    ->width('90px')
+                    ->toggleable(isToggledHiddenByDefault: true),
+                $typeId,
+            );
         }
 
         return $columns;
@@ -561,5 +587,34 @@ class AttendanceRegisterTable
             AttendanceOverviewService::STATUS_FUTURE     => null,
             default                                      => null,
         };
+    }
+
+    /**
+     * Format concise tooltip lines explaining why grid-counted leave days
+     * differ from recorded Time-Off leave days (or overlap with attendance).
+     *
+     * @param  array<string, mixed>  $conflicts
+     */
+    protected static function formatLeaveConflicts(array $conflicts): ?string
+    {
+        $parts = [];
+
+        foreach (['worked', 'holiday', 'weekend', 'future'] as $key) {
+            if (! empty($dates = $conflicts[$key] ?? [])) {
+                $extra = count($dates) - 3;
+                $parts[] = __('attendance::filament/pages/overview.table.leave-conflicts.'.$key, [
+                    'dates' => implode(', ', array_slice($dates, 0, 3)).($extra > 0 ? " (+{$extra})" : ''),
+                ]);
+            }
+        }
+
+        if (isset($conflicts['recorded_diff'])) {
+            $parts[] = __('attendance::filament/pages/overview.table.leave-conflicts.recorded-diff', [
+                'recorded' => self::formatCount($conflicts['recorded_diff']['recorded']),
+                'grid'     => self::formatCount($conflicts['recorded_diff']['grid']),
+            ]);
+        }
+
+        return $parts !== [] ? implode(' · ', $parts) : null;
     }
 }

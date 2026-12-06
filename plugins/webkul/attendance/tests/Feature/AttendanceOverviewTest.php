@@ -30,8 +30,11 @@ use Webkul\Support\Models\Calendar;
 use Webkul\Support\Models\CalendarAttendance;
 use Webkul\Support\Models\CalendarLeave;
 use Webkul\Support\Models\Company;
+use Webkul\TimeOff\Enums\AllocationType;
+use Webkul\TimeOff\Enums\RequiresAllocation;
 use Webkul\TimeOff\Enums\State;
 use Webkul\TimeOff\Models\Leave;
+use Webkul\TimeOff\Models\LeaveAllocation;
 use Webkul\TimeOff\Models\LeaveType;
 
 beforeEach(function () {
@@ -795,7 +798,11 @@ it('excludes holidays and approved leave from the absence denominator', function
 });
 
 it('exposes the expected absence exporter columns', function () {
-    $columns = collect(AbsenceReportExporter::getColumns())->map->getName()->all();
+    $columns = collect(AbsenceReportExporter::getColumns())
+        ->map->getName()
+        ->reject(fn (string $name): bool => str_starts_with($name, 'leave_type.'))
+        ->values()
+        ->all();
 
     expect($columns)->toBe([
         'name',
@@ -1761,6 +1768,108 @@ it('executes a bounded number of queries when summarizing a full year for multip
 
         expect($rows)->toHaveCount(5)
             ->and($queryCount)->toBeLessThan(30, json_encode(array_slice($queries, 0, 5, true)));
+    } finally {
+        Carbon::setTestNow();
+    }
+});
+
+it('surfaces leave conflicts, negative remaining balances, and per-type leave export columns', function () {
+    Carbon::setTestNow('2026-12-05 12:00:00');
+
+    try {
+        actingAsOverviewUser();
+        $company = Company::whereKey(current_company_id())->firstOrFail();
+        $calendar = createWeekCalendar($company->id);
+        $employee = createOverviewEmployee('Conflict Emp', $calendar, $company->id);
+
+        $paid = LeaveType::create(['name' => 'Paid Annual', 'company_id' => $company->id, 'requires_allocation' => RequiresAllocation::YES->value, 'allows_negative' => false]);
+        $sick = LeaveType::create(['name' => 'Sick Leave', 'company_id' => $company->id, 'requires_allocation' => RequiresAllocation::YES->value, 'allows_negative' => false]);
+        $other = LeaveType::create(['name' => 'Other Leave', 'company_id' => $company->id, 'requires_allocation' => RequiresAllocation::NO->value]);
+
+        foreach ([[$paid, 10], [$sick, 2]] as [$type, $days]) {
+            LeaveAllocation::create([
+                'holiday_status_id'   => $type->id,
+                'employee_id'         => $employee->id,
+                'employee_company_id' => $company->id,
+                'company_id'          => $company->id,
+                'name'                => "{$type->name} 2026",
+                'state'               => State::VALIDATE_TWO->value,
+                'allocation_type'     => AllocationType::REGULAR->value,
+                'date_from'           => '2026-01-01 00:00:00',
+                'date_to'             => '2026-12-31 23:59:59',
+                'number_of_days'      => $days,
+            ]);
+        }
+
+        CalendarLeave::create(['name' => 'National Holiday', 'time_type' => 'leave', 'date_from' => '2026-11-10', 'date_to' => '2026-11-10', 'calendar_id' => $calendar->id, 'company_id' => $company->id]);
+
+        $mkLeave = fn (LeaveType $t, string $from, string $to, int $days) => Leave::create([
+            'employee_id' => $employee->id, 'holiday_status_id' => $t->id, 'state' => State::VALIDATE_TWO->value,
+            'date_from'   => "{$from} 00:00:00", 'date_to' => "{$to} 00:00:00", 'request_date_from' => "{$from} 00:00:00", 'request_date_to' => "{$to} 00:00:00", 'number_of_days' => $days,
+        ]);
+
+        $mkLeave($paid, '2026-11-09', '2026-11-11', 3); // overlaps holiday 2026-11-10
+        $mkLeave($paid, '2026-10-08', '2026-10-08', 1); // overlaps attendance punch
+        $mkLeave($sick, '2026-09-01', '2026-09-03', 3); // overdraws 2d allocation -> -1
+        $mkLeave($other, '2026-08-03', '2026-08-03', 1); // non-allocated clean leave
+
+        Attendance::create([
+            'employee_id' => $employee->id, 'work_date' => '2026-10-08', 'check_in' => '2026-10-08 08:00:00', 'check_out' => '2026-10-08 17:00:00', 'source' => 'manual', 'company_id' => $company->id,
+        ]);
+
+        $totals = app(AttendanceOverviewService::class)->registerYearly(collect([$employee]), 2026)->firstWhere('employee_id', $employee->id)['totals'];
+
+        expect($totals['leave_by_type'][$paid->id]['taken'])->toBe(2)
+            ->and($totals['leave_by_type'][$paid->id]['used'])->toBe(4)
+            ->and($totals['leave_by_type'][$paid->id]['remaining'])->toBe(6)
+            ->and($totals['leave_by_type'][$paid->id]['conflicts'])->toBe(['worked' => ['2026-10-08'], 'holiday' => ['2026-11-10']])
+            ->and($totals['leave_by_type'][$sick->id]['remaining'])->toBe(-1)
+            ->and($totals['leave_by_type'][$sick->id]['conflicts'])->toBe([])
+            ->and($totals['leave_by_type'][$other->id]['taken'])->toBe(1)
+            ->and($totals['leave_by_type'][$other->id]['conflicts'])->toBe([])
+            ->and($totals['remaining_leave'])->toBe(5);
+
+        $columns = collect(AbsenceReportExporter::getColumns())->keyBy->getName();
+        $leaveCols = ["leave_type.{$paid->id}.taken", "leave_type.{$paid->id}.remaining", "leave_type.{$sick->id}.remaining", "leave_type.{$other->id}"];
+
+        foreach ($leaveCols as $name) {
+            expect($columns->has($name))->toBeTrue()
+                ->and($columns->get($name)->isEnabledByDefault())->toBeFalse();
+        }
+
+        $exporter = (new Export(['exporter' => AbsenceReportExporter::class]))->getExporter(
+            collect($leaveCols)->mapWithKeys(fn (string $name): array => [$name => $columns->get($name)->getLabel()])->all(),
+            ['date_from' => '2026-01-01', 'date_to' => '2026-12-05'],
+        );
+
+        expect($exporter($employee->refresh()))->toBe(['2', '6', '-1', '1']);
+    } finally {
+        Carbon::setTestNow();
+    }
+});
+
+it('persists and validates yearly summary mode across page refreshes via URL state', function () {
+    Carbon::setTestNow('2026-09-15 12:00:00');
+
+    try {
+        overviewPageDataset();
+
+        Livewire::withQueryParams(['registerView' => 'totals', 'mode' => 'year', 'year' => 2026])
+            ->test(AttendanceOverview::class)
+            ->assertSet('registerView', 'totals')
+            ->assertSet('rangeMode', 'year')
+            ->assertSet('displayFrom', '2026-01-01')
+            ->assertSet('displayTo', '2026-12-31')
+            ->call('showRegisterView', 'days')
+            ->assertSet('rangeMode', 'month')
+            ->assertSet('urlMode', null)
+            ->assertSet('urlYear', null);
+
+        Livewire::withQueryParams(['registerView' => 'totals', 'mode' => 'nope', 'year' => 2099])
+            ->test(AttendanceOverview::class)
+            ->assertSet('rangeMode', 'month')
+            ->assertSet('urlMode', null)
+            ->assertSet('urlYear', null);
     } finally {
         Carbon::setTestNow();
     }

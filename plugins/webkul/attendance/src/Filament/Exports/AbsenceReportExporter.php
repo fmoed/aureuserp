@@ -103,7 +103,7 @@ class AbsenceReportExporter extends Exporter
      */
     public static function getColumns(): array
     {
-        return [
+        $columns = [
             ExportColumn::make('name')
                 ->label(__('attendance::filament/exports/absence-report.columns.employee')),
             ExportColumn::make('workdays')
@@ -167,6 +167,31 @@ class AbsenceReportExporter extends Exporter
                 ->enabledByDefault(false)
                 ->formatStateUsing(fn (Employee $record, array $options, self $exporter): string => AttendanceRegisterTable::formatMinutesToHours($exporter->summaryFor($record, $options)['variance_minutes'], true)),
         ];
+
+        foreach (AttendanceOverviewService::activeLeaveTypes() as $leaveType) {
+            $typeId = $leaveType['id'];
+
+            if (! empty($leaveType['requires_allocation'])) {
+                $columns[] = ExportColumn::make('leave_type.'.$typeId.'.taken')
+                    ->label($leaveType['name'].' ('.__('attendance::filament/pages/overview.table.columns.leave-taken').')')
+                    ->enabledByDefault(false)
+                    ->formatStateUsing(fn (Employee $record, array $options, self $exporter): int|float => $exporter->summaryFor($record, $options)['leave_by_type'][$typeId]['taken'] ?? 0);
+
+                $columns[] = ExportColumn::make('leave_type.'.$typeId.'.remaining')
+                    ->label($leaveType['name'].' ('.__('attendance::filament/pages/overview.table.columns.leave-remaining').')')
+                    ->enabledByDefault(false)
+                    ->formatStateUsing(fn (Employee $record, array $options, self $exporter): int|float|string => $exporter->summaryFor($record, $options)['leave_by_type'][$typeId]['remaining'] ?? '—');
+
+                continue;
+            }
+
+            $columns[] = ExportColumn::make('leave_type.'.$typeId)
+                ->label($leaveType['name'])
+                ->enabledByDefault(false)
+                ->formatStateUsing(fn (Employee $record, array $options, self $exporter): int|float => $exporter->summaryFor($record, $options)['leave_by_type'][$typeId]['taken'] ?? 0);
+        }
+
+        return $columns;
     }
 
     /**

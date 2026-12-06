@@ -63,6 +63,14 @@ return [
             'estimated'             => 'Estimé',
         ],
 
+        'leave-conflicts' => [
+            'worked'        => 'Présence enregistrée un jour de congé : :dates',
+            'holiday'       => 'Jour férié pendant le congé : :dates',
+            'weekend'       => 'Week-end pendant le congé : :dates',
+            'future'        => 'Congé approuvé à venir : :dates',
+            'recorded-diff' => 'Les jours enregistrés (:recorded) diffèrent des jours en présence (:grid)',
+        ],
+
         'empty' => 'Aucun jour ouvré dans cette plage. Les employés sans planning sont masqués.',
 
         'view' => [

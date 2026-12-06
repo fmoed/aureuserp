@@ -63,6 +63,14 @@ return [
             'estimated'             => 'Estimado',
         ],
 
+        'leave-conflicts' => [
+            'worked'        => 'Presença registrada em dia de licença: :dates',
+            'holiday'       => 'Feriado público durante a licença: :dates',
+            'weekend'       => 'Fim de semana durante a licença: :dates',
+            'future'        => 'Licença aprovada futura: :dates',
+            'recorded-diff' => 'Os dias registrados (:recorded) diferem dos dias na frequência (:grid)',
+        ],
+
         'empty' => 'Sem dias úteis neste intervalo. Funcionários sem escala ficam ocultos.',
 
         'view' => [
